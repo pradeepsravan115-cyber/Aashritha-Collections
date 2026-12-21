@@ -7,6 +7,8 @@
   <script src="https://cdn.tailwindcss.com/3.4.17"></script>
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
   <script src="https://unpkg.com/lucide@0.460.0/dist/umd/lucide.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=Playfair+Display:wght@600;700;800&display=swap" rel="stylesheet" />
@@ -137,6 +139,65 @@
       body.print-80mm #receiptPrintArea .text-slate-300 {
         color: #000000 !important;
       }
+    }
+
+    /* Barcode Label Printing */
+    #barcodePrintSheet { display: none; }
+    .bc-label-card {
+      border: 1px dashed #cbd5e1;
+      border-radius: 6px;
+      padding: 6px 8px;
+      background: #fff;
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .bc-label-card svg { max-width: 100%; height: 34px; display: block; margin: 2px auto; }
+    @media print {
+      body.print-barcodes #receiptPrintArea,
+      body.print-barcodes #receiptPrintArea * {
+        visibility: hidden !important;
+      }
+      body.print-barcodes #barcodePrintSheet,
+      body.print-barcodes #barcodePrintSheet * {
+        visibility: visible !important;
+      }
+      body.print-barcodes #barcodePrintSheet {
+        display: grid !important;
+        position: absolute !important;
+        left: 0 !important;
+        top: 0 !important;
+        width: 100% !important;
+        background: #fff !important;
+        padding: 4mm !important;
+        gap: 3mm !important;
+        grid-template-columns: repeat(3, 1fr) !important;
+      }
+      body.print-barcodes.bc-thermal #barcodePrintSheet {
+        display: block !important;
+        width: 50mm !important;
+        padding: 0 !important;
+      }
+      body.print-barcodes.bc-thermal .bc-label-card {
+        width: 50mm !important;
+        height: 25mm !important;
+        padding: 1.5mm 2mm !important;
+        border: none !important;
+        border-radius: 0 !important;
+        page-break-after: always !important;
+        break-after: page !important;
+      }
+      body.print-barcodes .bc-label-card {
+        border: 0.5pt solid #cbd5e1 !important;
+      }
+    }
+    #barcodeReader video {
+      border-radius: 12px !important;
+      object-fit: cover !important;
     }
     .fade-in {
       animation: fadeIn 0.18s ease-out;
@@ -292,12 +353,19 @@
         <div class="lg:col-span-7 xl:col-span-8 space-y-4">
           <!-- Search & Category Bar -->
           <div class="glass rounded-2xl p-3.5 space-y-3">
-            <div class="relative">
-              <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
-              <input id="posSearch" type="text" placeholder="Search shirt, jeans, brand, or SKU..."
-                class="w-full pl-10 pr-9 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400 transition" />
-              <button type="button" id="posSearchClear" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700">
-                <i data-lucide="x" class="w-4 h-4"></i>
+            <div class="flex items-center gap-2">
+              <div class="relative flex-1">
+                <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+                <input id="posSearch" type="text" placeholder="Search or scan barcode / SKU..."
+                  class="w-full pl-10 pr-9 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/10 focus:border-slate-400 transition" />
+                <button type="button" id="posSearchClear" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700">
+                  <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+              </div>
+              <button type="button" id="posScanBtn" title="Scan Barcode (Camera)"
+                class="shrink-0 px-3.5 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 flex items-center gap-1.5 transition shadow-xs">
+                <i data-lucide="scan-barcode" class="w-4 h-4"></i>
+                <span class="hidden sm:inline">Scan</span>
               </button>
             </div>
             <div id="posCategoryChips" class="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5"></div>
@@ -340,10 +408,17 @@
       <!-- Toolbar -->
       <div class="glass rounded-2xl p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div class="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5 flex-1">
-          <div class="relative flex-1 max-w-md">
-            <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
-            <input id="stockSearch" type="text" placeholder="Search stock by name, brand, SKU..."
-              class="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/10" />
+          <div class="flex items-center gap-2 flex-1 max-w-md">
+            <div class="relative flex-1">
+              <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"></i>
+              <input id="stockSearch" type="text" placeholder="Search or scan barcode / SKU..."
+                class="w-full pl-9 pr-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-slate-900/10" />
+            </div>
+            <button type="button" id="stockScanBtn" title="Scan Barcode for Stock Entry"
+              class="shrink-0 px-3 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800 flex items-center gap-1.5 transition">
+              <i data-lucide="scan-barcode" class="w-4 h-4"></i>
+              <span>Scan</span>
+            </button>
           </div>
           <select id="stockCategoryFilter" class="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-700 focus:outline-none">
             <option value="All">All Categories</option>
@@ -356,6 +431,9 @@
         </div>
         <div class="flex items-center gap-2 shrink-0">
 
+          <button type="button" id="openBarcodeLabelsBtn" class="px-3 py-2 rounded-xl bg-indigo-50 border border-indigo-200 text-xs font-bold text-indigo-700 hover:bg-indigo-100 flex items-center gap-1.5">
+            <i data-lucide="printer" class="w-3.5 h-3.5"></i> Labels
+          </button>
           <button type="button" id="exportStockCsvBtn" class="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 hover:bg-slate-50 flex items-center gap-1.5">
             <i data-lucide="download" class="w-3.5 h-3.5"></i> CSV
           </button>
@@ -769,6 +847,7 @@
           <div class="flex flex-wrap items-center justify-between gap-2">
             <label class="text-xs font-semibold text-slate-700">Size-wise Qty, Cost &amp; Price (₹)</label>
             <div class="flex items-center gap-1.5">
+              <button type="button" id="genItemBarcodesBtn" class="text-[10px] font-bold px-2 py-1 rounded-lg bg-slate-900 text-white hover:bg-slate-800 flex items-center gap-1"><i data-lucide="scan-barcode" class="w-3 h-3"></i> Auto Barcodes</button>
               <button type="button" id="applyDefaultPriceAllBtn" class="text-[10px] font-bold px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 hover:bg-indigo-100">Copy Default to All</button>
               <select id="itemSizeTypeField" class="text-xs font-medium px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-slate-700">
                 <option value="alpha">Topwear (S - XXL)</option>
@@ -1027,6 +1106,113 @@
       </div>
     </div>
   </div>
+
+  <!-- Barcode Camera Scanner Modal -->
+  <div id="barcodeScannerModal" class="hidden fixed inset-0 z-[60] flex items-center justify-center p-4">
+    <div class="absolute inset-0 bg-slate-950/70 backdrop-blur-xs modal-close-scanner"></div>
+    <div class="relative w-full max-w-sm bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
+      <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+        <div class="flex items-center gap-2">
+          <div class="w-7 h-7 rounded-lg bg-slate-900 text-white flex items-center justify-center">
+            <i data-lucide="scan-barcode" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h3 class="text-sm font-bold text-slate-900 leading-tight">Barcode Scanner</h3>
+            <p id="scannerModeLabel" class="text-[10px] font-bold uppercase tracking-wider text-indigo-600">Stock Entry Mode</p>
+          </div>
+        </div>
+        <button type="button" class="modal-close-scanner w-8 h-8 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center hover:bg-slate-200">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div class="p-4 space-y-3">
+        <div id="barcodeReader" class="w-full min-h-[220px] rounded-2xl overflow-hidden bg-slate-900 flex items-center justify-center text-white text-xs"></div>
+        <p id="scannerStatusText" class="text-[11px] text-center font-medium text-slate-500">Point phone camera at barcode tag (or scan with USB/Bluetooth gun)</p>
+        <div class="flex items-center gap-2 pt-1 border-t border-slate-100">
+          <input id="manualBarcodeInput" type="text" placeholder="Type or scan gun code (e.g. AC001L)"
+            class="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono font-bold uppercase focus:outline-none focus:border-slate-900" />
+          <button type="button" id="manualBarcodeGoBtn" class="px-3.5 py-2 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800">Go</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Stock Scan Quick Update Modal -->
+  <div id="stockScanResultModal" class="hidden fixed inset-0 z-[65] flex items-center justify-center p-4">
+    <div class="absolute inset-0 bg-slate-900/50 backdrop-blur-xs modal-close-scan-result"></div>
+    <div class="relative w-full max-w-sm bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden">
+      <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+        <h3 id="scanResultTitle" class="text-sm font-bold text-slate-900">Stock Entry</h3>
+        <button type="button" class="modal-close-scan-result w-8 h-8 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center hover:bg-slate-200">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+      <div id="scanResultBody" class="p-5 space-y-4"></div>
+    </div>
+  </div>
+
+  <!-- Barcode Labels Generator & Print Studio -->
+  <div id="barcodeLabelsModal" class="hidden fixed inset-0 z-50 flex items-center justify-center p-4">
+    <div class="absolute inset-0 bg-slate-900/50 backdrop-blur-xs modal-close-labels"></div>
+    <div class="relative w-full max-w-4xl bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden max-h-[92vh] flex flex-col">
+      <div class="px-5 py-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <div class="w-8 h-8 rounded-xl bg-indigo-600 text-white flex items-center justify-center">
+            <i data-lucide="printer" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h3 class="text-base font-bold text-slate-900 leading-tight">Barcode Label Studio</h3>
+            <p class="text-[11px] text-slate-500">Create, segregate by size, and print scannable Code-128 tags</p>
+          </div>
+        </div>
+        <button type="button" class="modal-close-labels w-8 h-8 rounded-full bg-slate-100 text-slate-600 flex items-center justify-center hover:bg-slate-200">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="px-5 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-2 justify-between">
+        <div class="flex flex-wrap items-center gap-2">
+          <input id="bcFilterSearch" type="text" placeholder="Filter item..."
+            class="w-40 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs focus:outline-none" />
+          <select id="bcFilterCategory" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-medium text-slate-700"></select>
+          <select id="bcLayoutSelect" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700">
+            <option value="a4">A4 Sticker Sheet (3-col)</option>
+            <option value="thermal">Thermal Roll (50×25mm)</option>
+          </select>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <button type="button" id="bcAutoAssignAllBtn" class="px-2.5 py-1.5 rounded-xl bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800">Auto-Assign Missing</button>
+          <button type="button" id="bcUseStockQtyBtn" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">Use Stock Qty</button>
+          <button type="button" id="bcOneEachBtn" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-semibold text-slate-700 hover:bg-slate-100">1 per Size</button>
+          <button type="button" id="bcClearCopiesBtn" class="px-2.5 py-1.5 rounded-xl bg-white border border-slate-200 text-[11px] font-semibold text-rose-600 hover:bg-rose-50">Clear</button>
+        </div>
+      </div>
+
+      <div class="p-5 overflow-y-auto flex-1 grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div id="bcItemsSelectList" class="lg:col-span-6 space-y-2.5 max-h-[54vh] overflow-y-auto pr-1"></div>
+        <div class="lg:col-span-6 bg-slate-100/80 rounded-2xl border border-slate-200 p-4 flex flex-col">
+          <div class="flex items-center justify-between mb-3">
+            <p class="text-xs font-bold text-slate-700">Live Print Preview</p>
+            <span id="bcTotalLabelsBadge" class="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[11px] font-bold">0 labels</span>
+          </div>
+          <div id="bcPreviewGrid" class="grid grid-cols-2 gap-2.5 max-h-[45vh] overflow-y-auto pr-1"></div>
+        </div>
+      </div>
+
+      <div class="px-5 py-3.5 border-t border-slate-100 flex items-center justify-between bg-white">
+        <p class="text-[11px] text-slate-500">Works on A4 sticker paper &amp; 50×25mm thermal barcode printers.</p>
+        <div class="flex items-center gap-2">
+          <button type="button" class="modal-close-labels px-4 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold">Close</button>
+          <button type="button" id="bcPrintBtn" class="px-5 py-2 rounded-xl bg-indigo-600 text-white text-xs font-bold hover:bg-indigo-700 flex items-center gap-1.5 shadow-sm">
+            <i data-lucide="printer" class="w-4 h-4"></i> Print / Save PDF
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Dedicated Printable Barcode Sheet -->
+  <div id="barcodePrintSheet"></div>
 
   <!-- Toast Notification -->
   <div id="toast" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-[70] px-4 py-2.5 rounded-2xl bg-slate-900 text-white text-xs font-semibold shadow-xl flex items-center gap-2 transition">
@@ -1587,11 +1773,13 @@
         const q = posSearchText.trim().toLowerCase();
         const items = state.inventory.filter((it) => {
           const catMatch = posCategory === 'All' || it.category === posCategory;
+          const bcMatch = it.sizeBarcodes && Object.values(it.sizeBarcodes).some((c) => String(c || '').toLowerCase().includes(q));
           const qMatch = !q ||
             it.name.toLowerCase().includes(q) ||
             (it.brand || '').toLowerCase().includes(q) ||
             (it.sku || '').toLowerCase().includes(q) ||
-            (it.color || '').toLowerCase().includes(q);
+            (it.color || '').toLowerCase().includes(q) ||
+            bcMatch;
           return catMatch && qMatch;
         });
 
@@ -2537,7 +2725,8 @@
           const total = totalUnitsOf(it);
           const catOk = prevCat === 'All' || it.category === prevCat;
           const statusOk = statusFilter === 'all' || (statusFilter === 'low' && total <= threshold && total > 0) || (statusFilter === 'out' && total === 0);
-          const qOk = !q || it.name.toLowerCase().includes(q) || (it.brand || '').toLowerCase().includes(q) || (it.sku || '').toLowerCase().includes(q);
+          const bcOk = it.sizeBarcodes && Object.values(it.sizeBarcodes).some((c) => String(c || '').toLowerCase().includes(q));
+          const qOk = !q || it.name.toLowerCase().includes(q) || (it.brand || '').toLowerCase().includes(q) || (it.sku || '').toLowerCase().includes(q) || bcOk;
           return catOk && statusOk && qOk;
         });
 
@@ -2568,6 +2757,9 @@
                 <td class="py-3 px-3"><div class="flex flex-wrap gap-1">${sizeBadges}</div></td>
                 <td class="py-3 px-3 text-center"><span class="px-2.5 py-1 rounded-full text-xs font-bold ${totalCls}">${total}</span></td>
                 <td class="py-3 px-4 text-right whitespace-nowrap">
+                  <button type="button" data-print-barcode="${escapeHtml(it.id)}" class="p-1.5 rounded-lg text-indigo-600 hover:bg-indigo-50" title="Barcode Labels">
+                    <i data-lucide="scan-barcode" class="w-4 h-4"></i>
+                  </button>
                   <button type="button" data-edit-item="${escapeHtml(it.id)}" class="p-1.5 rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900" title="Edit">
                     <i data-lucide="pencil" class="w-4 h-4"></i>
                   </button>
@@ -2590,20 +2782,28 @@
           const qtyVal = (itemOrNull && itemOrNull.sizes && itemOrNull.sizes[sz] !== undefined) ? itemOrNull.sizes[sz] : 0;
           const costVal = (itemOrNull && itemOrNull.sizeCosts && itemOrNull.sizeCosts[sz] !== undefined) ? itemOrNull.sizeCosts[sz] : defCost;
           const priceVal = (itemOrNull && itemOrNull.sizePrices && itemOrNull.sizePrices[sz] !== undefined) ? itemOrNull.sizePrices[sz] : defPrice;
+          const bcVal = (itemOrNull && itemOrNull.sizeBarcodes && itemOrNull.sizeBarcodes[sz]) ? itemOrNull.sizeBarcodes[sz] : '';
           return `
-            <div class="grid grid-cols-12 gap-1.5 items-center bg-slate-50 border border-slate-200 rounded-xl px-2 py-1.5">
-              <span class="col-span-2 text-xs font-extrabold text-slate-700">${escapeHtml(sz)}</span>
-              <div class="col-span-3">
-                <input type="number" min="0" step="1" data-size-qty="${escapeHtml(sz)}" value="${qtyVal}" aria-label="${escapeHtml(sz)} Qty"
-                  class="w-full text-center py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold focus:outline-none focus:border-indigo-500" />
+            <div class="bg-slate-50 border border-slate-200 rounded-xl px-2 py-1.5 space-y-1">
+              <div class="grid grid-cols-12 gap-1.5 items-center">
+                <span class="col-span-2 text-xs font-extrabold text-slate-700">${escapeHtml(sz)}</span>
+                <div class="col-span-3">
+                  <input type="number" min="0" step="1" data-size-qty="${escapeHtml(sz)}" value="${qtyVal}" aria-label="${escapeHtml(sz)} Qty"
+                    class="w-full text-center py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold focus:outline-none focus:border-indigo-500" />
+                </div>
+                <div class="col-span-3">
+                  <input type="number" min="0" step="1" data-size-cost="${escapeHtml(sz)}" value="${costVal}" aria-label="${escapeHtml(sz)} Cost"
+                    class="w-full text-center py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-600 focus:outline-none focus:border-indigo-500" />
+                </div>
+                <div class="col-span-4">
+                  <input type="number" min="0" step="1" data-size-price="${escapeHtml(sz)}" value="${priceVal}" aria-label="${escapeHtml(sz)} MRP"
+                    class="w-full text-center py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-500" />
+                </div>
               </div>
-              <div class="col-span-3">
-                <input type="number" min="0" step="1" data-size-cost="${escapeHtml(sz)}" value="${costVal}" aria-label="${escapeHtml(sz)} Cost"
-                  class="w-full text-center py-1 rounded-lg bg-white border border-slate-200 text-xs font-semibold text-slate-600 focus:outline-none focus:border-indigo-500" />
-              </div>
-              <div class="col-span-4">
-                <input type="number" min="0" step="1" data-size-price="${escapeHtml(sz)}" value="${priceVal}" aria-label="${escapeHtml(sz)} MRP"
-                  class="w-full text-center py-1 rounded-lg bg-white border border-slate-200 text-xs font-bold text-slate-900 focus:outline-none focus:border-indigo-500" />
+              <div class="flex items-center gap-1.5 pl-1">
+                <span class="text-[9.5px] font-bold uppercase tracking-wider text-slate-400 shrink-0">Code:</span>
+                <input type="text" data-size-barcode="${escapeHtml(sz)}" value="${escapeHtml(bcVal)}" placeholder="Auto on save"
+                  class="flex-1 px-2 py-0.5 rounded-md bg-white border border-slate-200 text-[10.5px] font-mono font-bold uppercase text-indigo-700 focus:outline-none focus:border-indigo-500" />
               </div>
             </div>`;
         }).join('');
@@ -3291,7 +3491,12 @@
             completeCheckout();
             return;
           }
-          const editItemBtn = e.target.closest('[data-edit-item]');
+          const printBcBtn = e.target.closest('[data-print-barcode]');
+        if (printBcBtn) {
+          openBarcodeLabelsModal(printBcBtn.dataset.printBarcode);
+          return;
+        }
+        const editItemBtn = e.target.closest('[data-edit-item]');
           if (editItemBtn) {
             const item = state.inventory.find((i) => i.id === editItemBtn.dataset.editItem);
             if (item) openItemModal(item);
@@ -3457,6 +3662,7 @@
           const sizes = {};
           const sizeCosts = {};
           const sizePrices = {};
+          const sizeBarcodes = {};
           document.querySelectorAll('[data-size-qty]').forEach((inp) => {
             sizes[inp.dataset.sizeQty] = Math.max(0, Math.floor(Number(inp.value) || 0));
           });
@@ -3465,6 +3671,10 @@
           });
           document.querySelectorAll('[data-size-price]').forEach((inp) => {
             sizePrices[inp.dataset.sizePrice] = Math.max(0, Math.round(Number(inp.value) || 0));
+          });
+          document.querySelectorAll('[data-size-barcode]').forEach((inp) => {
+            const code = inp.value.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
+            if (code) sizeBarcodes[inp.dataset.sizeBarcode] = code;
           });
           const costVals = Object.values(sizeCosts);
           const priceVals = Object.values(sizePrices);
@@ -3482,8 +3692,10 @@
             sizeType: el('itemSizeTypeField').value,
             sizes,
             sizeCosts,
-            sizePrices
+            sizePrices,
+            sizeBarcodes
           };
+          ensureItemBarcodes(record, true);
           if (id) {
             const idx = state.inventory.findIndex((i) => i.id === id);
             if (idx >= 0) state.inventory[idx] = record;
@@ -4093,8 +4305,625 @@
         pullFromCloud(false);
       });
 
+
+      // ================= BARCODE ENGINE (GENERATE, SCAN, GUN, PRINT) =================
+      let html5QrInstance = null;
+      let scannerMode = 'stock';
+      let lastScanCode = '';
+      let lastScanTime = 0;
+      let bcCopiesMap = {};
+
+      function playScanBeep(ok = true) {
+        try {
+          const ctx = new (window.AudioContext || window.webkitAudioContext)();
+          const osc = ctx.createOscillator();
+          const gain = ctx.createGain();
+          osc.type = ok ? 'sine' : 'sawtooth';
+          osc.frequency.value = ok ? 920 : 280;
+          gain.gain.value = 0.08;
+          osc.connect(gain);
+          gain.connect(ctx.destination);
+          osc.start();
+          osc.stop(ctx.currentTime + (ok ? 0.09 : 0.22));
+        } catch (err) { /* ignore */ }
+        try { if (navigator.vibrate) navigator.vibrate(ok ? 40 : [60, 40, 60]); } catch (err) { /* ignore */ }
+      }
+
+      function allExistingBarcodes(excludeItemId) {
+        const used = new Set();
+        state.inventory.forEach((it) => {
+          if (excludeItemId && it.id === excludeItemId) return;
+          if (it.sizeBarcodes) {
+            Object.values(it.sizeBarcodes).forEach((c) => {
+              if (c) used.add(String(c).trim().toUpperCase());
+            });
+          }
+        });
+        return used;
+      }
+
+      function nextBarcodePrefix(excludeItemId) {
+        const used = allExistingBarcodes(excludeItemId);
+        let num = 1;
+        state.inventory.forEach((it) => {
+          if (excludeItemId && it.id === excludeItemId) return;
+          if (it.sizeBarcodes) {
+            Object.values(it.sizeBarcodes).forEach((c) => {
+              const m = String(c).toUpperCase().match(/^AC(\d+)/);
+              if (m) num = Math.max(num, parseInt(m[1], 10) + 1);
+            });
+          }
+        });
+        while (used.has(`AC${String(num).padStart(3, '0')}S`) || used.has(`AC${String(num).padStart(3, '0')}M`) || used.has(`AC${String(num).padStart(3, '0')}F`)) {
+          num++;
+        }
+        return `AC${String(num).padStart(3, '0')}`;
+      }
+
+      function sizeCodeSuffix(sz) {
+        const s = String(sz || '').trim().toUpperCase();
+        if (s === 'FREE' || s === 'ONE SIZE') return 'F';
+        return s.replace(/[^A-Z0-9]/g, '').slice(0, 4) || 'X';
+      }
+
+      function ensureItemBarcodes(item, onlyMissing = true) {
+        if (!item) return 0;
+        if (!item.sizeBarcodes || typeof item.sizeBarcodes !== 'object') item.sizeBarcodes = {};
+        const used = allExistingBarcodes(item.id);
+        Object.values(item.sizeBarcodes).forEach((c) => {
+          if (c) used.add(String(c).trim().toUpperCase());
+        });
+        let prefix = null;
+        for (const c of Object.values(item.sizeBarcodes)) {
+          const m = String(c || '').toUpperCase().match(/^([A-Z]+\d+)/);
+          if (m) { prefix = m[1]; break; }
+        }
+        if (!prefix) prefix = nextBarcodePrefix(item.id);
+        let generated = 0;
+        const sizes = Object.keys(item.sizes || {});
+        sizes.forEach((sz) => {
+          const cur = (item.sizeBarcodes[sz] || '').trim().toUpperCase();
+          if (onlyMissing && cur) return;
+          let candidate = `${prefix}${sizeCodeSuffix(sz)}`;
+          let salt = 1;
+          while (used.has(candidate)) {
+            candidate = `${prefix}${sizeCodeSuffix(sz)}${salt++}`;
+          }
+          item.sizeBarcodes[sz] = candidate;
+          used.add(candidate);
+          generated++;
+        });
+        return generated;
+      }
+
+      function findItemByBarcode(rawCode) {
+        const code = String(rawCode || '').trim().toUpperCase();
+        if (!code) return null;
+        for (const it of state.inventory) {
+          if (!it.sizeBarcodes) continue;
+          for (const [sz, bc] of Object.entries(it.sizeBarcodes)) {
+            if (bc && String(bc).trim().toUpperCase() === code) {
+              return { item: it, size: sz, code };
+            }
+          }
+        }
+        for (const it of state.inventory) {
+          if (it.sku && String(it.sku).trim().toUpperCase() === code) {
+            const firstSz = Object.keys(it.sizes || {})[0] || 'M';
+            return { item: it, size: firstSz, code, isSku: true };
+          }
+        }
+        return null;
+      }
+
+      function handleBarcodeScan(rawCode, mode) {
+        const code = String(rawCode || '').trim().toUpperCase();
+        if (!code) return;
+        const targetMode = mode || (activeTab === 'stock' ? 'stock' : 'billing');
+        const match = findItemByBarcode(code);
+
+        if (targetMode === 'billing') {
+          if (!match) {
+            playScanBeep(false);
+            showToast(`Barcode not found: ${code}`);
+            return;
+          }
+          const stockQty = Number((match.item.sizes || {})[match.size]) || 0;
+          if (stockQty <= 0) {
+            playScanBeep(false);
+            showToast(`Out of stock: ${match.item.name} (${match.size})`);
+            return;
+          }
+          playScanBeep(true);
+          addToCart(match.item.id, match.size);
+          showToast(`Added: ${match.item.name} (${match.size})`);
+          return;
+        }
+
+        if (!isAdmin()) {
+          showToast('Only Super User can update stock');
+          return;
+        }
+        stopBarcodeCamera();
+        el('barcodeScannerModal').classList.add('hidden');
+        if (match) {
+          playScanBeep(true);
+          openStockScanFoundModal(match.item, match.size, code);
+        } else {
+          playScanBeep(false);
+          openStockScanUnknownModal(code);
+        }
+      }
+
+      function openStockScanFoundModal(item, size, code) {
+        const qty = Number((item.sizes || {})[size]) || 0;
+        const mrp = priceOfSize(item, size);
+        const cost = costOfSize(item, size);
+        el('scanResultTitle').textContent = 'Stock Entry • Scanned';
+        el('scanResultBody').innerHTML = `
+          <div class="rounded-2xl bg-slate-50 border border-slate-200 p-3.5 space-y-1.5">
+            <div class="flex items-start justify-between gap-2">
+              <div>
+                <p class="text-sm font-extrabold text-slate-900">${escapeHtml(item.name)}</p>
+                <p class="text-[11px] text-slate-500">${escapeHtml(item.brand || 'Unbranded')} • ${escapeHtml(item.category)}</p>
+              </div>
+              <span class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-xs font-extrabold">Size ${escapeHtml(size)}</span>
+            </div>
+            <div class="flex items-center justify-between pt-2 border-t border-slate-200 text-xs">
+              <span class="font-mono font-bold text-indigo-700">${escapeHtml(code)}</span>
+              <span class="font-semibold text-slate-600">Cost ${fmtINR(cost)} • MRP <strong class="text-slate-900">${fmtINR(mrp)}</strong></span>
+            </div>
+          </div>
+
+          <div class="flex items-center justify-between px-2">
+            <span class="text-xs font-bold uppercase tracking-wider text-slate-500">Current Stock</span>
+            <span id="scanCurrentQtyVal" class="text-2xl font-extrabold text-emerald-700">${qty}</span>
+          </div>
+
+          <div class="grid grid-cols-4 gap-2">
+            <button type="button" data-scan-delta="-1" class="py-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-sm font-extrabold hover:bg-rose-100">-1</button>
+            <button type="button" data-scan-delta="1" class="py-2.5 rounded-xl bg-emerald-600 text-white text-sm font-extrabold hover:bg-emerald-700">+1</button>
+            <button type="button" data-scan-delta="5" class="py-2.5 rounded-xl bg-slate-900 text-white text-sm font-extrabold hover:bg-slate-800">+5</button>
+            <button type="button" data-scan-delta="10" class="py-2.5 rounded-xl bg-indigo-600 text-white text-sm font-extrabold hover:bg-indigo-700">+10</button>
+          </div>
+
+          <div class="flex items-center gap-2 pt-2 border-t border-slate-100">
+            <button type="button" id="scanEditFullBtn" class="flex-1 py-2.5 rounded-xl bg-slate-100 text-slate-800 text-xs font-bold hover:bg-slate-200">Edit Full Item</button>
+            <button type="button" id="scanNextBtn" class="flex-1 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800">Scan Next</button>
+          </div>
+        `;
+        const applyDelta = (d) => {
+          const cur = Number((item.sizes || {})[size]) || 0;
+          const next = Math.max(0, cur + d);
+          if (!item.sizes) item.sizes = {};
+          item.sizes[size] = next;
+          saveState();
+          renderStock();
+          const qEl = el('scanCurrentQtyVal');
+          if (qEl) qEl.textContent = next;
+          playScanBeep(true);
+          showToast(`${item.name} (${size}): ${cur} → ${next}`);
+        };
+        el('scanResultBody').querySelectorAll('[data-scan-delta]').forEach((btn) => {
+          btn.addEventListener('click', () => applyDelta(Number(btn.dataset.scanDelta)));
+        });
+        el('scanEditFullBtn').addEventListener('click', () => {
+          el('stockScanResultModal').classList.add('hidden');
+          openItemModal(item);
+        });
+        el('scanNextBtn').addEventListener('click', () => {
+          el('stockScanResultModal').classList.add('hidden');
+          openBarcodeScanner('stock');
+        });
+        el('stockScanResultModal').classList.remove('hidden');
+        refreshIcons();
+      }
+
+      function openStockScanUnknownModal(code) {
+        el('scanResultTitle').textContent = 'New Barcode Detected';
+        el('scanResultBody').innerHTML = `
+          <div class="rounded-2xl bg-amber-50 border border-amber-200 p-4 text-center space-y-1.5">
+            <p class="text-xs font-semibold text-amber-800">Not found in your stock yet</p>
+            <p class="text-base font-mono font-extrabold text-slate-900">${escapeHtml(code)}</p>
+          </div>
+          <div class="flex flex-col gap-2">
+            <button type="button" id="scanCreateItemBtn" class="w-full py-2.5 rounded-xl bg-slate-900 text-white text-xs font-bold hover:bg-slate-800">Add New Item with this Barcode</button>
+            <button type="button" id="scanRetryBtn" class="w-full py-2.5 rounded-xl bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200">Scan Another</button>
+          </div>
+        `;
+        el('scanCreateItemBtn').addEventListener('click', () => {
+          el('stockScanResultModal').classList.add('hidden');
+          openItemModal(null);
+          el('itemSkuField').value = code;
+          const firstBcInput = document.querySelector('[data-size-barcode]');
+          if (firstBcInput) firstBcInput.value = code;
+        });
+        el('scanRetryBtn').addEventListener('click', () => {
+          el('stockScanResultModal').classList.add('hidden');
+          openBarcodeScanner('stock');
+        });
+        el('stockScanResultModal').classList.remove('hidden');
+        refreshIcons();
+      }
+
+      function stopBarcodeCamera() {
+        if (html5QrInstance) {
+          const inst = html5QrInstance;
+          html5QrInstance = null;
+          try {
+            inst.stop().then(() => { try { inst.clear(); } catch (e) {} }).catch(() => {});
+          } catch (e) {}
+        }
+      }
+
+      function openBarcodeScanner(mode) {
+        scannerMode = mode || 'stock';
+        el('scannerModeLabel').textContent = scannerMode === 'billing' ? 'Billing Mode (Adds to Cart)' : 'Stock Entry Mode (Updates Qty)';
+        el('manualBarcodeInput').value = '';
+        el('barcodeScannerModal').classList.remove('hidden');
+        refreshIcons();
+        startBarcodeCamera();
+      }
+
+      function startBarcodeCamera() {
+        stopBarcodeCamera();
+        const readerEl = el('barcodeReader');
+        const statusEl = el('scannerStatusText');
+        if (typeof Html5Qrcode === 'undefined') {
+          readerEl.innerHTML = '<div class="p-5 text-center text-slate-300 text-xs">Camera scanner library unavailable offline. Use scanner gun or type code below.</div>';
+          statusEl.textContent = 'Offline fallback active — use manual / scanner gun input';
+          return;
+        }
+        readerEl.innerHTML = '';
+        statusEl.textContent = 'Opening rear camera...';
+        try {
+          const qr = new Html5Qrcode('barcodeReader');
+          html5QrInstance = qr;
+          qr.start(
+            { facingMode: 'environment' },
+            {
+              fps: 10,
+              qrbox: { width: 240, height: 130 },
+              aspectRatio: 1.5
+            },
+            (decodedText) => {
+              const now = Date.now();
+              const clean = String(decodedText || '').trim().toUpperCase();
+              if (!clean) return;
+              if (clean === lastScanCode && (now - lastScanTime) < 1600) return;
+              lastScanCode = clean;
+              lastScanTime = now;
+              handleBarcodeScan(clean, scannerMode);
+            },
+            () => {}
+          ).then(() => {
+            statusEl.textContent = 'Align barcode inside the box • Supports phone camera & gun';
+          }).catch(() => {
+            readerEl.innerHTML = '<div class="p-5 text-center text-slate-300 text-xs leading-relaxed">Camera permission blocked or unavailable.<br/>Allow Camera permission in App Settings / Chrome, or use a USB/Bluetooth Scanner Gun below.</div>';
+            statusEl.textContent = 'Camera unavailable — scanner gun input ready below';
+          });
+        } catch (err) {
+          readerEl.innerHTML = '<div class="p-5 text-center text-slate-300 text-xs">Could not start camera. Use manual / scanner gun input below.</div>';
+        }
+      }
+
+      // ---- Barcode Label Studio ----
+      function bcKey(itemId, size) { return `${itemId}||${size}`; }
+
+      function openBarcodeLabelsModal(focusItemId) {
+        if (!isAdmin()) { showToast('Only Super User can manage barcode labels'); return; }
+        const catSel = el('bcFilterCategory');
+        catSel.innerHTML = CATEGORIES.map((c) => `<option value="${escapeHtml(c)}">${c === 'All' ? 'All Categories' : escapeHtml(c)}</option>`).join('');
+        el('bcFilterSearch').value = '';
+        bcCopiesMap = {};
+        if (focusItemId) {
+          const target = state.inventory.find((i) => i.id === focusItemId);
+          if (target) {
+            ensureItemBarcodes(target, true);
+            saveState();
+            el('bcFilterSearch').value = target.name;
+            Object.entries(target.sizes || {}).forEach(([sz, q]) => {
+              bcCopiesMap[bcKey(target.id, sz)] = Math.max(1, Number(q) || 0);
+            });
+          }
+        } else {
+          let changed = false;
+          state.inventory.forEach((it) => {
+            if (ensureItemBarcodes(it, true) > 0) changed = true;
+            Object.entries(it.sizes || {}).forEach(([sz, q]) => {
+              if ((Number(q) || 0) > 0) bcCopiesMap[bcKey(it.id, sz)] = Number(q);
+            });
+          });
+          if (changed) saveState();
+        }
+        renderBarcodeLabelsStudio();
+        el('barcodeLabelsModal').classList.remove('hidden');
+        refreshIcons();
+      }
+
+      function renderBarcodeSvgInto(svgEl, code) {
+        if (!svgEl || !code) return;
+        if (typeof JsBarcode === 'function') {
+          try {
+            JsBarcode(svgEl, String(code), {
+              format: 'CODE128',
+              lineColor: '#000000',
+              width: 1.6,
+              height: 32,
+              displayValue: false,
+              margin: 2
+            });
+          } catch (e) {}
+        }
+      }
+
+      function renderBarcodeLabelsStudio() {
+        const q = el('bcFilterSearch').value.trim().toLowerCase();
+        const cat = el('bcFilterCategory').value || 'All';
+        const filtered = state.inventory.filter((it) => {
+          const catOk = cat === 'All' || it.category === cat;
+          const qOk = !q || it.name.toLowerCase().includes(q) || (it.brand || '').toLowerCase().includes(q) || (it.sku || '').toLowerCase().includes(q);
+          return catOk && qOk;
+        });
+
+        const listEl = el('bcItemsSelectList');
+        if (filtered.length === 0) {
+          listEl.innerHTML = '<div class="py-10 text-center text-xs text-slate-400">No items match filter</div>';
+        } else {
+          listEl.innerHTML = filtered.map((it) => {
+            const sizeRows = Object.entries(it.sizes || {}).map(([sz, stockQty]) => {
+              const code = (it.sizeBarcodes && it.sizeBarcodes[sz]) || '';
+              const copies = bcCopiesMap[bcKey(it.id, sz)] || 0;
+              return `
+                <div class="flex items-center justify-between gap-2 text-xs py-1 px-2 rounded-lg bg-slate-50 border border-slate-200/70">
+                  <div class="min-w-0 flex items-center gap-2">
+                    <span class="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px] font-bold">${escapeHtml(sz)}</span>
+                    <span class="font-mono text-[10.5px] font-bold text-indigo-700 truncate">${escapeHtml(code || 'No code')}</span>
+                    <span class="text-[10px] text-slate-400">(${stockQty} stk)</span>
+                  </div>
+                  <input type="number" min="0" max="200" data-bc-copy="${escapeHtml(bcKey(it.id, sz))}" value="${copies}"
+                    class="w-14 text-center py-0.5 rounded-md bg-white border border-slate-300 text-xs font-bold focus:outline-none focus:border-indigo-500" />
+                </div>`;
+            }).join('');
+            return `
+              <div class="rounded-2xl border border-slate-200 bg-white p-3 space-y-2">
+                <div class="flex items-center justify-between gap-2">
+                  <p class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(it.name)}</p>
+                  <span class="text-[10px] font-semibold text-slate-500 shrink-0">${escapeHtml(it.category)}</span>
+                </div>
+                <div class="space-y-1">${sizeRows}</div>
+              </div>`;
+          }).join('');
+          listEl.querySelectorAll('[data-bc-copy]').forEach((inp) => {
+            inp.addEventListener('input', (e) => {
+              const v = Math.max(0, Math.min(200, Math.floor(Number(e.target.value) || 0)));
+              bcCopiesMap[e.target.dataset.bcCopy] = v;
+              renderBarcodePreview();
+            });
+          });
+        }
+        renderBarcodePreview();
+      }
+
+      function collectSelectedBarcodeLabels() {
+        const labels = [];
+        state.inventory.forEach((it) => {
+          Object.keys(it.sizes || {}).forEach((sz) => {
+            const count = bcCopiesMap[bcKey(it.id, sz)] || 0;
+            const code = (it.sizeBarcodes && it.sizeBarcodes[sz]) || '';
+            if (count > 0 && code) {
+              for (let i = 0; i < count; i++) {
+                labels.push({
+                  store: (state.settings.storeName || 'AASHRITHA COLLECTIONS').toUpperCase(),
+                  name: it.name,
+                  size: sz,
+                  price: priceOfSize(it, sz),
+                  code
+                });
+              }
+            }
+          });
+        });
+        return labels;
+      }
+
+      function renderBarcodePreview() {
+        const labels = collectSelectedBarcodeLabels();
+        el('bcTotalLabelsBadge').textContent = `${labels.length} label${labels.length === 1 ? '' : 's'}`;
+        const grid = el('bcPreviewGrid');
+        if (labels.length === 0) {
+          grid.innerHTML = '<div class="col-span-full py-10 text-center text-xs text-slate-400">Set label copies (&gt;0) on the left to preview stickers</div>';
+          return;
+        }
+        const previewSlice = labels.slice(0, 24);
+        grid.innerHTML = previewSlice.map((lb, idx) => `
+          <div class="bc-label-card">
+            <div style="font-size:8px;font-weight:800;letter-spacing:0.06em;color:#0f172a;line-height:1.1;">${escapeHtml(lb.store)}</div>
+            <div style="font-size:9px;font-weight:700;color:#334155;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(lb.name)}</div>
+            <svg id="bcPrevSvg_${idx}"></svg>
+            <div style="font-family:monospace;font-size:8.5px;font-weight:800;color:#0f172a;letter-spacing:0.05em;">${escapeHtml(lb.code)}</div>
+            <div style="font-size:9px;font-weight:800;color:#0f172a;margin-top:1px;">SIZE: ${escapeHtml(lb.size)} &nbsp;•&nbsp; MRP ₹${lb.price}</div>
+          </div>
+        `).join('') + (labels.length > 24 ? `<div class="col-span-full text-center text-[10px] font-semibold text-slate-500 pt-1">+ ${labels.length - 24} more labels will be printed</div>` : '');
+        previewSlice.forEach((lb, idx) => {
+          renderBarcodeSvgInto(document.getElementById(`bcPrevSvg_${idx}`), lb.code);
+        });
+      }
+
+      function printBarcodeLabels() {
+        const labels = collectSelectedBarcodeLabels();
+        if (labels.length === 0) {
+          showToast('Select at least 1 barcode label to print');
+          return;
+        }
+        const sheet = el('barcodePrintSheet');
+        sheet.innerHTML = labels.map((lb, idx) => `
+          <div class="bc-label-card">
+            <div style="font-size:7.5px;font-weight:800;letter-spacing:0.06em;color:#000;line-height:1.1;">${escapeHtml(lb.store)}</div>
+            <div style="font-size:8.5px;font-weight:700;color:#000;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(lb.name)}</div>
+            <svg id="bcPrintSvg_${idx}"></svg>
+            <div style="font-family:monospace;font-size:8px;font-weight:800;color:#000;letter-spacing:0.05em;">${escapeHtml(lb.code)}</div>
+            <div style="font-size:8.5px;font-weight:800;color:#000;margin-top:1px;">SIZE: ${escapeHtml(lb.size)} • MRP ₹${lb.price}</div>
+          </div>
+        `).join('');
+        labels.forEach((lb, idx) => {
+          renderBarcodeSvgInto(document.getElementById(`bcPrintSvg_${idx}`), lb.code);
+        });
+        const isThermal = el('bcLayoutSelect').value === 'thermal';
+        document.body.classList.add('print-barcodes');
+        document.body.classList.toggle('bc-thermal', isThermal);
+        setTimeout(() => {
+          window.print();
+          setTimeout(() => {
+            document.body.classList.remove('print-barcodes', 'bc-thermal');
+          }, 500);
+        }, 180);
+      }
+
+      // ---- Barcode Event Bindings & USB/Bluetooth Gun Wedge ----
+      function bindBarcodeEvents() {
+        el('posScanBtn').addEventListener('click', () => openBarcodeScanner('billing'));
+        el('stockScanBtn').addEventListener('click', () => openBarcodeScanner('stock'));
+        el('openBarcodeLabelsBtn').addEventListener('click', () => openBarcodeLabelsModal(null));
+
+        el('posSearch').addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && e.target.value.trim()) {
+            const match = findItemByBarcode(e.target.value.trim());
+            if (match) {
+              e.preventDefault();
+              handleBarcodeScan(e.target.value.trim(), 'billing');
+              e.target.value = '';
+              posSearchText = '';
+              el('posSearchClear').classList.add('hidden');
+              renderPOS();
+            }
+          }
+        });
+
+        el('stockSearch').addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' && e.target.value.trim()) {
+            const code = e.target.value.trim();
+            if (findItemByBarcode(code) || /^[A-Za-z0-9-]{4,}$/.test(code)) {
+              e.preventDefault();
+              handleBarcodeScan(code, 'stock');
+              e.target.value = '';
+              renderStock();
+            }
+          }
+        });
+
+        el('genItemBarcodesBtn').addEventListener('click', () => {
+          const fakeId = el('itemIdField').value || null;
+          const used = allExistingBarcodes(fakeId);
+          document.querySelectorAll('[data-size-barcode]').forEach((inp) => {
+            const v = inp.value.trim().toUpperCase();
+            if (v) used.add(v);
+          });
+          let prefix = null;
+          document.querySelectorAll('[data-size-barcode]').forEach((inp) => {
+            const m = inp.value.trim().toUpperCase().match(/^([A-Z]+\d+)/);
+            if (!prefix && m) prefix = m[1];
+          });
+          if (!prefix) prefix = nextBarcodePrefix(fakeId);
+          let count = 0;
+          document.querySelectorAll('[data-size-barcode]').forEach((inp) => {
+            if (inp.value.trim()) return;
+            const sz = inp.dataset.sizeBarcode;
+            let cand = `${prefix}${sizeCodeSuffix(sz)}`;
+            let salt = 1;
+            while (used.has(cand)) cand = `${prefix}${sizeCodeSuffix(sz)}${salt++}`;
+            inp.value = cand;
+            used.add(cand);
+            count++;
+          });
+          showToast(count > 0 ? `Generated ${count} size barcodes` : 'All sizes already have barcodes');
+        });
+
+        el('manualBarcodeGoBtn').addEventListener('click', () => {
+          const code = el('manualBarcodeInput').value.trim();
+          if (!code) return;
+          el('manualBarcodeInput').value = '';
+          handleBarcodeScan(code, scannerMode);
+        });
+        el('manualBarcodeInput').addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            el('manualBarcodeGoBtn').click();
+          }
+        });
+
+        document.querySelectorAll('.modal-close-scanner').forEach((b) => b.addEventListener('click', () => {
+          stopBarcodeCamera();
+          el('barcodeScannerModal').classList.add('hidden');
+        }));
+        document.querySelectorAll('.modal-close-scan-result').forEach((b) => b.addEventListener('click', () => {
+          el('stockScanResultModal').classList.add('hidden');
+        }));
+        document.querySelectorAll('.modal-close-labels').forEach((b) => b.addEventListener('click', () => {
+          el('barcodeLabelsModal').classList.add('hidden');
+        }));
+
+        el('bcFilterSearch').addEventListener('input', renderBarcodeLabelsStudio);
+        el('bcFilterCategory').addEventListener('change', renderBarcodeLabelsStudio);
+        el('bcPrintBtn').addEventListener('click', printBarcodeLabels);
+        el('bcAutoAssignAllBtn').addEventListener('click', () => {
+          let total = 0;
+          state.inventory.forEach((it) => { total += ensureItemBarcodes(it, true); });
+          saveState();
+          renderBarcodeLabelsStudio();
+          showToast(total > 0 ? `Assigned ${total} missing barcodes` : 'All items already have barcodes');
+        });
+        el('bcUseStockQtyBtn').addEventListener('click', () => {
+          state.inventory.forEach((it) => {
+            Object.entries(it.sizes || {}).forEach(([sz, q]) => {
+              bcCopiesMap[bcKey(it.id, sz)] = Math.max(0, Number(q) || 0);
+            });
+          });
+          renderBarcodeLabelsStudio();
+        });
+        el('bcOneEachBtn').addEventListener('click', () => {
+          state.inventory.forEach((it) => {
+            Object.keys(it.sizes || {}).forEach((sz) => {
+              bcCopiesMap[bcKey(it.id, sz)] = 1;
+            });
+          });
+          renderBarcodeLabelsStudio();
+        });
+        el('bcClearCopiesBtn').addEventListener('click', () => {
+          bcCopiesMap = {};
+          renderBarcodeLabelsStudio();
+        });
+
+        // Global USB / Bluetooth Barcode Scanner Gun Wedge Listener
+        let gunBuf = '';
+        let gunLastKeyTime = 0;
+        document.addEventListener('keydown', (e) => {
+          const active = document.activeElement;
+          const isTyping = active && (active.tagName === 'INPUT' || active.tagName === 'TEXTAREA' || active.tagName === 'SELECT' || active.isContentEditable);
+          if (isTyping) return;
+          if (!el('loginOverlay').classList.contains('hidden')) return;
+
+          const now = Date.now();
+          if (now - gunLastKeyTime > 80) gunBuf = '';
+          gunLastKeyTime = now;
+
+          if (e.key === 'Enter' && gunBuf.length >= 4) {
+            e.preventDefault();
+            const scanned = gunBuf.trim();
+            gunBuf = '';
+            handleBarcodeScan(scanned, activeTab === 'stock' ? 'stock' : 'billing');
+            return;
+          }
+          if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+            gunBuf += e.key;
+          }
+        });
+      }
+
       // Init: seed defaults if needed, then pull live data from Firebase RTDB
+
       bindEvents();
+      bindBarcodeEvents();
       el('loginStoreName').textContent = state.settings.storeName || 'Aashritha Collections';
       ensureDefaultUsers().then(() => {
         refreshIcons();
