@@ -1109,7 +1109,7 @@
 
   <!-- Barcode Camera Scanner Modal -->
   <div id="barcodeScannerModal" class="hidden fixed inset-0 z-[60] flex items-center justify-center p-4">
-    <div class="absolute inset-0 bg-slate-950/70 backdrop-blur-xs modal-close-scanner"></div>
+    <div class="absolute inset-0 bg-slate-950/70 backdrop-blur-xs"></div>
     <div class="relative w-full max-w-sm bg-white rounded-3xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col">
       <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
         <div class="flex items-center gap-2">
@@ -1128,6 +1128,7 @@
       <div class="p-4 space-y-3">
         <div id="barcodeReader" class="w-full min-h-[220px] rounded-2xl overflow-hidden bg-slate-900 flex items-center justify-center text-white text-xs"></div>
         <p id="scannerStatusText" class="text-[11px] text-center font-medium text-slate-500">Point phone camera at barcode tag (or scan with USB/Bluetooth gun)</p>
+        <div id="scannerInlineResult" class="hidden rounded-2xl bg-slate-50 border border-slate-200 p-3 space-y-2.5"></div>
         <div class="flex items-center gap-2 pt-1 border-t border-slate-100">
           <input id="manualBarcodeInput" type="text" placeholder="Type or scan gun code (e.g. AC001L)"
             class="flex-1 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-mono font-bold uppercase focus:outline-none focus:border-slate-900" />
@@ -1252,6 +1253,14 @@
       }
       let cloudSyncTimer = null;
       let isPullingCloud = false;
+      let hasPendingCloudPush = false;
+      let lastCloudErrorShownAt = 0;
+
+      function normalizeArrayFromCloud(val, fallback) {
+        if (Array.isArray(val)) return val.filter((x) => x !== null && x !== undefined);
+        if (val && typeof val === 'object') return Object.values(val).filter((x) => x !== null && x !== undefined);
+        return fallback;
+      }
 
       function setCloudStatus(mode, label) {
         const btn = el('cloudSyncBtn');
@@ -1289,77 +1298,411 @@
         }
       }
 
-      function scheduleCloudPush() {
+
+      // ================= TRUE MULTI-DEVICE REAL-TIME SYNC (/pos_live) =================
+      let liveEventSource = null;
+      let livePollTimer = null;
+      let liveInitialized = false;
+
+      function arrayToMap(arr) {
+        const m = {};
+        (arr || []).forEach((item) => {
+          if (item && item.id) m[item.id] = item;
+        });
+        return m;
+      }
+
+      function mapToSortedSales(salesMap) {
+        return normalizeArrayFromCloud(salesMap, []).sort((a, b) => {
+          const da = Date.parse(a.date || '') || 0;
+          const db = Date.parse(b.date || '') || 0;
+          return db - da;
+        });
+      }
+
+      function mapToInventory(invMap) {
+        return normalizeArrayFromCloud(invMap, []);
+      }
+
+      function mapToUsers(usersMap) {
+        return normalizeArrayFromCloud(usersMap, []);
+      }
+
+      function isAnyEditModalOpen() {
+        return ['itemModal', 'payDueModal', 'settingsModal'].some((id) => {
+          const m = el(id);
+          return m && !m.classList.contains('hidden');
+        });
+      }
+
+      function refreshVisibleTabAfterRemoteUpdate() {
+        if (!currentUser) return;
+        renderHeader();
+        if (isAnyEditModalOpen()) return; // never disrupt active typing inside a form
+        if (activeTab === 'billing') renderPOS();
+        else if (activeTab === 'stock') renderStock();
+        else if (activeTab === 'sales') renderSales();
+        else if (activeTab === 'khata') renderKhata();
+        else if (activeTab === 'reports') renderReports();
+      }
+
+      function applyLiveSnapshot(data) {
+        if (!data || typeof data !== 'object') return;
+        if (data.settings && typeof data.settings === 'object') {
+          state.settings = Object.assign({}, DEFAULT_SETTINGS, data.settings);
+        }
+        if (data.inventory !== undefined) {
+          state.inventory = mapToInventory(data.inventory);
+        }
+        if (data.sales !== undefined) {
+          state.sales = mapToSortedSales(data.sales);
+        }
+        if (data.users !== undefined) {
+          const u = mapToUsers(data.users);
+          if (u.length > 0) state.users = u;
+        }
+        if (Number.isFinite(Number(data.nextInvoiceNum))) {
+          state.nextInvoiceNum = Number(data.nextInvoiceNum);
+        }
+        state.updatedAt = data.updatedAt || new Date().toISOString();
+        purgeLegacyDemoUsers();
+        saveLocalOnly();
+        if (el('loginStoreName')) el('loginStoreName').textContent = state.settings.storeName || 'Aashritha Collections';
+        refreshVisibleTabAfterRemoteUpdate();
+      }
+
+      function applyLiveDeltaAtPath(relPath, payload) {
+        const clean = String(relPath || '/').replace(/^\/+|\/+$/g, '');
+        if (!clean) {
+          if (payload && typeof payload === 'object') applyLiveSnapshot(payload);
+          return;
+        }
+        const parts = clean.split('/');
+        const root = parts[0];
+        let changed = false;
+
+        if (root === 'inventory') {
+          if (parts.length === 1) {
+            state.inventory = mapToInventory(payload);
+            changed = true;
+          } else if (parts.length === 2) {
+            const itemId = parts[1];
+            const idx = state.inventory.findIndex((i) => i.id === itemId);
+            if (payload === null) {
+              if (idx >= 0) { state.inventory.splice(idx, 1); changed = true; }
+            } else if (typeof payload === 'object') {
+              if (idx >= 0) state.inventory[idx] = payload;
+              else state.inventory.unshift(payload);
+              changed = true;
+            }
+          } else if (parts.length >= 3) {
+            const itemId = parts[1];
+            const item = state.inventory.find((i) => i.id === itemId);
+            if (item) {
+              if (parts[2] === 'sizes' && parts.length === 4) {
+                if (!item.sizes) item.sizes = {};
+                item.sizes[parts[3]] = Math.max(0, Number(payload) || 0);
+                changed = true;
+              } else if (parts[2] === 'sizes' && parts.length === 3 && payload && typeof payload === 'object') {
+                item.sizes = Object.assign({}, item.sizes || {}, payload);
+                changed = true;
+              } else if (parts[2] === 'sizeBarcodes' && parts.length === 4) {
+                if (!item.sizeBarcodes) item.sizeBarcodes = {};
+                item.sizeBarcodes[parts[3]] = payload;
+                changed = true;
+              }
+            }
+          }
+        } else if (root === 'sales') {
+          if (parts.length === 1) {
+            state.sales = mapToSortedSales(payload);
+            changed = true;
+          } else if (parts.length === 2) {
+            const saleId = parts[1];
+            const idx = state.sales.findIndex((s) => s.id === saleId);
+            if (payload === null) {
+              if (idx >= 0) { state.sales.splice(idx, 1); changed = true; }
+            } else if (typeof payload === 'object') {
+              if (idx >= 0) state.sales[idx] = Object.assign({}, state.sales[idx], payload);
+              else state.sales.unshift(payload);
+              state.sales.sort((a, b) => (Date.parse(b.date || '') || 0) - (Date.parse(a.date || '') || 0));
+              changed = true;
+            }
+          } else if (parts.length === 3) {
+            const sale = state.sales.find((s) => s.id === parts[1]);
+            if (sale) {
+              sale[parts[2]] = payload;
+              changed = true;
+            }
+          }
+        } else if (root === 'users') {
+          if (parts.length === 1) {
+            const u = mapToUsers(payload);
+            if (u.length > 0) { state.users = u; changed = true; }
+          } else if (parts.length === 2) {
+            const uid = parts[1];
+            const idx = state.users.findIndex((u) => u.id === uid);
+            if (payload === null) {
+              if (idx >= 0) { state.users.splice(idx, 1); changed = true; }
+            } else if (typeof payload === 'object') {
+              if (idx >= 0) state.users[idx] = payload;
+              else state.users.push(payload);
+              changed = true;
+            }
+          }
+        } else if (root === 'settings' && payload && typeof payload === 'object') {
+          state.settings = Object.assign({}, state.settings, payload);
+          changed = true;
+        } else if (root === 'nextInvoiceNum' && Number.isFinite(Number(payload))) {
+          state.nextInvoiceNum = Number(payload);
+          changed = true;
+        }
+
+        if (changed) {
+          saveLocalOnly();
+          refreshVisibleTabAfterRemoteUpdate();
+        }
+      }
+
+      async function fbAtomicSizeDelta(itemId, size, delta) {
+        if (!FIREBASE_DB_URL || !itemId || !size || !delta) return;
+        try {
+          const payload = {};
+          payload[size] = { '.sv': { increment: delta } };
+          await fbRequest(`/pos_live/inventory/${encodeURIComponent(itemId)}/sizes`, 'PATCH', payload);
+          setCloudStatus('live', 'Live');
+        } catch (err) {
+          handleCloudWriteError(err);
+        }
+      }
+
+      async function fbPutItem(item) {
+        if (!FIREBASE_DB_URL || !item || !item.id) return;
+        try {
+          await fbRequest(`/pos_live/inventory/${encodeURIComponent(item.id)}`, 'PUT', item);
+          setCloudStatus('live', 'Live');
+        } catch (err) {
+          handleCloudWriteError(err);
+        }
+      }
+
+      async function fbDeleteItem(itemId) {
+        if (!FIREBASE_DB_URL || !itemId) return;
+        try {
+          await fbRequest(`/pos_live/inventory/${encodeURIComponent(itemId)}`, 'DELETE');
+          setCloudStatus('live', 'Live');
+        } catch (err) {
+          handleCloudWriteError(err);
+        }
+      }
+
+      async function fbPutSale(sale) {
+        if (!FIREBASE_DB_URL || !sale || !sale.id) return;
+        try {
+          await fbRequest(`/pos_live/sales/${encodeURIComponent(sale.id)}`, 'PUT', sale);
+          setCloudStatus('live', 'Live');
+        } catch (err) {
+          handleCloudWriteError(err);
+        }
+      }
+
+      async function fbPatchSale(saleId, patchObj) {
+        if (!FIREBASE_DB_URL || !saleId) return;
+        try {
+          await fbRequest(`/pos_live/sales/${encodeURIComponent(saleId)}`, 'PATCH', patchObj);
+          setCloudStatus('live', 'Live');
+        } catch (err) {
+          handleCloudWriteError(err);
+        }
+      }
+
+      async function fbIncrementInvoiceNum() {
+        if (!FIREBASE_DB_URL) return state.nextInvoiceNum;
+        try {
+          const updated = await fbRequest('/pos_live/nextInvoiceNum', 'PUT', { '.sv': { increment: 1 } });
+          if (Number.isFinite(Number(updated))) {
+            state.nextInvoiceNum = Number(updated);
+            return Number(updated);
+          }
+        } catch (err) { /* fallback to local */ }
+        return state.nextInvoiceNum;
+      }
+
+      async function fbPutUsers() {
+        if (!FIREBASE_DB_URL) return;
+        try {
+          await fbRequest('/pos_live/users', 'PUT', arrayToMap(state.users));
+          setCloudStatus('live', 'Live');
+        } catch (err) {
+          handleCloudWriteError(err);
+        }
+      }
+
+      async function fbPutSettings() {
+        if (!FIREBASE_DB_URL) return;
+        try {
+          await fbRequest('/pos_live/settings', 'PUT', state.settings);
+          setCloudStatus('live', 'Live');
+        } catch (err) {
+          handleCloudWriteError(err);
+        }
+      }
+
+      function handleCloudWriteError(err) {
+        hasPendingCloudPush = true;
+        setCloudStatus('offline', 'Local');
+        const now = Date.now();
+        if (now - lastCloudErrorShownAt > 10000) {
+          lastCloudErrorShownAt = now;
+          const msg = String(err && err.message || '');
+          if (msg.includes('401') || msg.includes('403')) {
+            showToast('Cloud write blocked (check Firebase rules). Saved locally.');
+          } else {
+            showToast('Cloud offline — saved locally.');
+          }
+        }
+      }
+
+      function startLiveStream() {
+        if (!FIREBASE_DB_URL || typeof EventSource === 'undefined') return;
+        if (liveEventSource) {
+          try { liveEventSource.close(); } catch (e) {}
+          liveEventSource = null;
+        }
+        try {
+          const authSuffix = firebaseIdToken ? `?auth=${encodeURIComponent(firebaseIdToken)}` : '';
+          const url = `${FIREBASE_DB_URL}/pos_live.json${authSuffix}`;
+          const es = new EventSource(url);
+          liveEventSource = es;
+          es.addEventListener('put', (ev) => {
+            try {
+              const msg = JSON.parse(ev.data);
+              if (!msg) return;
+              if (msg.path === '/' && msg.data === null) return;
+              applyLiveDeltaAtPath(msg.path, msg.data);
+              setCloudStatus('live', 'Live');
+            } catch (e) {}
+          });
+          es.addEventListener('patch', (ev) => {
+            try {
+              const msg = JSON.parse(ev.data);
+              if (!msg || !msg.data || typeof msg.data !== 'object') return;
+              if (msg.path === '/') {
+                Object.entries(msg.data).forEach(([k, v]) => applyLiveDeltaAtPath('/' + k, v));
+              } else {
+                applyLiveDeltaAtPath(msg.path, msg.data);
+              }
+              setCloudStatus('live', 'Live');
+            } catch (e) {}
+          });
+          es.onerror = () => {
+            setCloudStatus('offline', 'Local');
+          };
+        } catch (err) {
+          // fallback polling will handle updates
+        }
+        if (!livePollTimer) {
+          livePollTimer = setInterval(() => {
+            if (document.visibilityState === 'visible' && !isAnyEditModalOpen() && !hasPendingCloudPush) {
+              pullFromCloud(true);
+            }
+          }, 20000);
+        }
+      }
+
+      async function migratePosDataToLiveIfNeeded() {
+        const legacy = await fbRequest('/pos_data', 'GET');
+        const seedSettings = (legacy && legacy.settings) ? Object.assign({}, DEFAULT_SETTINGS, legacy.settings) : state.settings;
+        const seedInv = (legacy && legacy.inventory) ? normalizeArrayFromCloud(legacy.inventory, state.inventory) : state.inventory;
+        const seedSales = (legacy && legacy.sales) ? normalizeArrayFromCloud(legacy.sales, state.sales) : state.sales;
+        const seedUsers = (legacy && legacy.users) ? normalizeArrayFromCloud(legacy.users, state.users) : state.users;
+        const seedNextInv = (legacy && Number.isFinite(legacy.nextInvoiceNum)) ? legacy.nextInvoiceNum : state.nextInvoiceNum;
+        if (!Array.isArray(seedUsers) || seedUsers.length === 0) await ensureDefaultUsers();
+        const finalPayload = {
+          settings: seedSettings,
+          inventory: arrayToMap(seedInv),
+          sales: arrayToMap(seedSales),
+          users: arrayToMap(seedUsers.length > 0 ? seedUsers : state.users),
+          nextInvoiceNum: seedNextInv,
+          updatedAt: new Date().toISOString()
+        };
+        await fbRequest('/pos_live', 'PUT', finalPayload);
+        return finalPayload;
+      }
+
+      async function pushStateToCloudNow() {
+        if (!FIREBASE_DB_URL || isPullingCloud) return false;
+        clearTimeout(cloudSyncTimer);
+        cloudSyncTimer = null;
+        setCloudStatus('syncing', 'Saving');
+        const ts = new Date().toISOString();
+        state.updatedAt = ts;
+        try {
+          await fbRequest('/pos_live', 'PUT', {
+            settings: state.settings,
+            inventory: arrayToMap(state.inventory),
+            sales: arrayToMap(state.sales),
+            users: arrayToMap(state.users),
+            nextInvoiceNum: state.nextInvoiceNum,
+            updatedAt: ts
+          });
+          hasPendingCloudPush = false;
+          saveLocalOnly();
+          setCloudStatus('live', 'Live');
+          return true;
+        } catch (err) {
+          handleCloudWriteError(err);
+          return false;
+        }
+      }
+
+      function scheduleCloudPush(immediate = false) {
         if (!FIREBASE_DB_URL || isPullingCloud) return;
+        hasPendingCloudPush = true;
         setCloudStatus('syncing', 'Saving');
         clearTimeout(cloudSyncTimer);
-        cloudSyncTimer = setTimeout(async () => {
-          try {
-            await fbRequest('/pos_data', 'PUT', {
-              settings: state.settings,
-              inventory: state.inventory,
-              sales: state.sales,
-              users: state.users,
-              nextInvoiceNum: state.nextInvoiceNum,
-              updatedAt: new Date().toISOString()
-            });
-            setCloudStatus('live', 'Live');
-          } catch (err) {
-            setCloudStatus('offline', 'Local');
-          }
-        }, 350);
+        if (immediate) {
+          pushStateToCloudNow();
+          return;
+        }
+        cloudSyncTimer = setTimeout(() => {
+          pushStateToCloudNow();
+        }, 120);
       }
 
       async function pullFromCloud(silent = true) {
         if (!FIREBASE_DB_URL) return false;
+        if (hasPendingCloudPush) {
+          const ok = await pushStateToCloudNow();
+          if (!silent) showToast(ok ? 'Pending changes synced to Cloud' : 'Offline — kept local changes');
+          return ok;
+        }
         setCloudStatus('syncing', 'Syncing');
         isPullingCloud = true;
         try {
-          const data = await fbRequest('/pos_data', 'GET');
-          if (data && typeof data === 'object') {
-            state = {
-              settings: Object.assign({}, DEFAULT_SETTINGS, data.settings || {}),
-              inventory: Array.isArray(data.inventory) ? data.inventory : state.inventory,
-              sales: Array.isArray(data.sales) ? data.sales : state.sales,
-              users: Array.isArray(data.users) && data.users.length > 0 ? data.users : state.users,
-              nextInvoiceNum: Number.isFinite(data.nextInvoiceNum) ? data.nextInvoiceNum : state.nextInvoiceNum
-            };
-            purgeLegacyDemoUsers();
-            saveLocalOnly();
-            el('loginStoreName').textContent = state.settings.storeName || 'Aashritha Collections';
-            if (currentUser) {
-              // Refresh active role or force logout if disabled/deleted
-              const latestU = state.users.find((u) => u.id === currentUser.id);
-              if (!latestU || !latestU.active) {
-                currentUser = null;
-                el('loginOverlay').classList.remove('hidden');
-                showToast('Account access changed. Please sign in again.');
-              } else {
-                currentUser.role = latestU.role;
-                currentUser.name = latestU.name;
-                switchTab(activeTab);
-              }
-            }
-            setCloudStatus('live', 'Live');
-            if (!silent) showToast('Synced with Firebase Cloud');
-            return true;
-          } else {
-            // Brand new empty Firebase DB — seed current state & default users!
-            isPullingCloud = false;
-            await pullFromCloud(true);
-        await ensureDefaultUsers();
-            await fbRequest('/pos_data', 'PUT', {
-              settings: state.settings,
-              inventory: state.inventory,
-              sales: state.sales,
-              users: state.users,
-              nextInvoiceNum: state.nextInvoiceNum,
-              updatedAt: new Date().toISOString()
-            });
-            setCloudStatus('live', 'Live');
-            if (!silent) showToast('Cloud database initialized');
-            return true;
+          let data = await fbRequest('/pos_live', 'GET');
+          if (!data || typeof data !== 'object') {
+            data = await migratePosDataToLiveIfNeeded();
           }
+          applyLiveSnapshot(data);
+          if (currentUser) {
+            const latestU = state.users.find((u) => u.id === currentUser.id);
+            if (!latestU || !latestU.active) {
+              currentUser = null;
+              el('loginOverlay').classList.remove('hidden');
+              showToast('Account access changed. Please sign in again.');
+            } else {
+              currentUser.role = latestU.role;
+              currentUser.name = latestU.name;
+            }
+          }
+          setCloudStatus('live', 'Live');
+          if (!liveInitialized) {
+            liveInitialized = true;
+            startLiveStream();
+          }
+          if (!silent) showToast('Synced live with Firebase Cloud');
+          return true;
         } catch (err) {
           setCloudStatus('offline', 'Local');
           if (!silent) showToast('Offline — using local data cache');
@@ -1499,9 +1842,10 @@
         }
       }
 
-      function saveState() {
+      function saveState(immediateCloud = true) {
+        state.updatedAt = new Date().toISOString();
         saveLocalOnly();
-        scheduleCloudPush();
+        scheduleCloudPush(immediateCloud);
       }
 
       let state = loadState();
@@ -2066,7 +2410,7 @@
 
         const invNo = `${(state.settings.invoicePrefix || 'AC').toUpperCase()}-${state.nextInvoiceNum++}`;
         const sale = {
-          id: 'sale_' + Date.now(),
+          id: 'sale_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
           invoiceNo: invNo,
           date: nowIso,
           customerName: cartDraft.customerName.trim() || 'Walk-in Customer',
@@ -2103,11 +2447,15 @@
           splitUpi: '',
           splitCard: ''
         };
-        saveState();
+        state.updatedAt = new Date().toISOString();
+        saveLocalOnly();
+        fbPutSale(sale);
+        sale.items.forEach((line) => fbAtomicSizeDelta(line.itemId, line.size, -Math.abs(Number(line.qty) || 0)));
+        fbIncrementInvoiceNum();
         el('mobileCartDrawer').classList.add('hidden');
         renderPOS();
         openReceiptModal(sale);
-        showToast(`Bill ${invNo} saved`);
+        showToast(`Bill ${invNo} saved live`);
       }
 
       // ================= RECEIPT MODAL =================
@@ -2951,7 +3299,10 @@
             });
             sale.status = 'cancelled';
             sale.due = 0;
-            saveState();
+            state.updatedAt = new Date().toISOString();
+            saveLocalOnly();
+            fbPatchSale(sale.id, { status: 'cancelled', due: 0 });
+            sale.items.forEach((line) => fbAtomicSizeDelta(line.itemId, line.size, Math.abs(Number(line.qty) || 0)));
             renderSales();
             renderHeader();
             showToast(`${sale.invoiceNo} cancelled & stock restored`);
@@ -3509,7 +3860,9 @@
               askConfirm('Delete item?', `Remove "${item.name}" from stock? Past bills remain intact.`, () => {
                 state.inventory = state.inventory.filter((i) => i.id !== item.id);
                 cart = cart.filter((c) => c.itemId !== item.id);
-                saveState();
+                state.updatedAt = new Date().toISOString();
+                saveLocalOnly();
+                fbDeleteItem(item.id);
                 renderStock();
                 showToast('Item deleted');
               });
@@ -3645,7 +3998,11 @@
         el('stockCategoryFilter').addEventListener('change', renderStock);
         el('stockStatusFilter').addEventListener('change', renderStock);
         el('addItemBtn').addEventListener('click', () => openItemModal(null));
-        el('itemSizeTypeField').addEventListener('change', (e) => renderSizeInputs(e.target.value, null));
+        el('itemSizeTypeField').addEventListener('change', (e) => {
+          const curId = el('itemIdField').value;
+          const existing = curId ? state.inventory.find((i) => i.id === curId) : null;
+          renderSizeInputs(e.target.value, existing || null);
+        });
         el('exportStockCsvBtn').addEventListener('click', exportStockCsv);
 
         el('applyDefaultPriceAllBtn').addEventListener('click', () => {
@@ -3704,7 +4061,9 @@
             state.inventory.unshift(record);
             showToast('New item added to stock');
           }
-          saveState();
+          state.updatedAt = new Date().toISOString();
+          saveLocalOnly();
+          fbPutItem(record);
           el('itemModal').classList.add('hidden');
           renderStock();
         });
@@ -3811,7 +4170,9 @@
           sale.due = Math.max(0, sale.due - applied);
           sale.payments = sale.payments || [];
           sale.payments.push({ date: new Date().toISOString(), amount: applied, mode });
-          saveState();
+          state.updatedAt = new Date().toISOString();
+          saveLocalOnly();
+          fbPatchSale(sale.id, { paid: sale.paid, due: sale.due, payments: sale.payments });
           el('payDueModal').classList.add('hidden');
           renderKhata();
           showToast(`Received ${fmtINR(applied)} for ${sale.invoiceNo}`);
@@ -4416,9 +4777,85 @@
         return null;
       }
 
+      let isCameraStarting = false;
+      let isCameraStopping = false;
+
+      function renderInlineScannerStockCard(match, code) {
+        const box = el('scannerInlineResult');
+        if (!box) return;
+        if (match) {
+          const { item, size } = match;
+          const qty = Number((item.sizes || {})[size]) || 0;
+          box.innerHTML = `
+            <div class="flex items-start justify-between gap-2">
+              <div class="min-w-0">
+                <p class="text-xs font-extrabold text-slate-900 truncate">${escapeHtml(item.name)}</p>
+                <p class="text-[10.5px] text-slate-500"><span class="font-mono font-bold text-indigo-700">${escapeHtml(code)}</span> • Size <strong>${escapeHtml(size)}</strong></p>
+              </div>
+              <div class="text-right shrink-0">
+                <p class="text-[9px] font-bold uppercase text-slate-400">Stock</p>
+                <p id="inlineScanQtyVal" class="text-lg font-extrabold text-emerald-700 leading-none">${qty}</p>
+              </div>
+            </div>
+            <div class="grid grid-cols-4 gap-1.5">
+              <button type="button" data-isc-delta="-1" class="py-1.5 rounded-lg bg-rose-50 border border-rose-200 text-rose-700 text-xs font-extrabold hover:bg-rose-100">-1</button>
+              <button type="button" data-isc-delta="1" class="py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-extrabold hover:bg-emerald-700">+1</button>
+              <button type="button" data-isc-delta="5" class="py-1.5 rounded-lg bg-slate-900 text-white text-xs font-extrabold hover:bg-slate-800">+5</button>
+              <button type="button" data-isc-delta="10" class="py-1.5 rounded-lg bg-indigo-600 text-white text-xs font-extrabold hover:bg-indigo-700">+10</button>
+            </div>
+            <div class="flex items-center justify-between pt-1">
+              <button type="button" id="inlineScanEditBtn" class="text-[10.5px] font-bold text-indigo-700 hover:underline">Edit Full Item</button>
+              <span class="text-[10px] font-medium text-emerald-700">Camera live — scan next item</span>
+            </div>
+          `;
+          box.querySelectorAll('[data-isc-delta]').forEach((btn) => {
+            btn.addEventListener('click', () => {
+              const d = Number(btn.dataset.iscDelta);
+              const cur = Number((item.sizes || {})[size]) || 0;
+              const next = Math.max(0, cur + d);
+              const actualDelta = next - cur;
+              if (!item.sizes) item.sizes = {};
+              item.sizes[size] = next;
+              state.updatedAt = new Date().toISOString();
+              saveLocalOnly();
+              if (actualDelta !== 0) fbAtomicSizeDelta(item.id, size, actualDelta);
+              renderStock();
+              const qEl = el('inlineScanQtyVal');
+              if (qEl) qEl.textContent = next;
+              playScanBeep(true);
+              showToast(`${item.name} (${size}): ${cur} → ${next}`);
+            });
+          });
+          el('inlineScanEditBtn').addEventListener('click', async () => {
+            await stopBarcodeCamera();
+            el('barcodeScannerModal').classList.add('hidden');
+            openItemModal(item);
+          });
+        } else {
+          box.innerHTML = `
+            <div class="flex items-center justify-between gap-2">
+              <div class="min-w-0">
+                <p class="text-[10.5px] font-bold text-amber-700">Barcode not in stock yet</p>
+                <p class="text-xs font-mono font-extrabold text-slate-900 truncate">${escapeHtml(code)}</p>
+              </div>
+              <button type="button" id="inlineScanCreateBtn" class="shrink-0 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[11px] font-bold hover:bg-slate-800">+ Add Item</button>
+            </div>
+          `;
+          el('inlineScanCreateBtn').addEventListener('click', async () => {
+            await stopBarcodeCamera();
+            el('barcodeScannerModal').classList.add('hidden');
+            openItemModal(null);
+            el('itemSkuField').value = code;
+            const firstBcInput = document.querySelector('[data-size-barcode]');
+            if (firstBcInput) firstBcInput.value = code;
+          });
+        }
+        box.classList.remove('hidden');
+      }
+
       function handleBarcodeScan(rawCode, mode) {
         const code = String(rawCode || '').trim().toUpperCase();
-        if (!code) return;
+        if (!code || code.length < 3) return;
         const targetMode = mode || (activeTab === 'stock' ? 'stock' : 'billing');
         const match = findItemByBarcode(code);
 
@@ -4444,14 +4881,20 @@
           showToast('Only Super User can update stock');
           return;
         }
-        stopBarcodeCamera();
-        el('barcodeScannerModal').classList.add('hidden');
-        if (match) {
-          playScanBeep(true);
-          openStockScanFoundModal(match.item, match.size, code);
+        const scannerOpen = !el('barcodeScannerModal').classList.contains('hidden');
+        if (scannerOpen) {
+          // Keep camera LIVE inside scanner modal — never auto-close!
+          playScanBeep(Boolean(match));
+          renderInlineScannerStockCard(match, code);
         } else {
-          playScanBeep(false);
-          openStockScanUnknownModal(code);
+          // Triggered by USB/Bluetooth gun or search Enter outside camera modal
+          if (match) {
+            playScanBeep(true);
+            openStockScanFoundModal(match.item, match.size, code);
+          } else {
+            playScanBeep(false);
+            openStockScanUnknownModal(code);
+          }
         }
       }
 
@@ -4495,9 +4938,12 @@
         const applyDelta = (d) => {
           const cur = Number((item.sizes || {})[size]) || 0;
           const next = Math.max(0, cur + d);
+          const actualDelta = next - cur;
           if (!item.sizes) item.sizes = {};
           item.sizes[size] = next;
-          saveState();
+          state.updatedAt = new Date().toISOString();
+          saveLocalOnly();
+          if (actualDelta !== 0) fbAtomicSizeDelta(item.id, size, actualDelta);
           renderStock();
           const qEl = el('scanCurrentQtyVal');
           if (qEl) qEl.textContent = next;
@@ -4546,64 +4992,92 @@
         refreshIcons();
       }
 
-      function stopBarcodeCamera() {
-        if (html5QrInstance) {
-          const inst = html5QrInstance;
-          html5QrInstance = null;
-          try {
-            inst.stop().then(() => { try { inst.clear(); } catch (e) {} }).catch(() => {});
-          } catch (e) {}
-        }
+      async function stopBarcodeCamera() {
+        if (isCameraStopping) return;
+        if (!html5QrInstance) return;
+        isCameraStopping = true;
+        const inst = html5QrInstance;
+        html5QrInstance = null;
+        try {
+          await inst.stop();
+        } catch (e) {}
+        try {
+          inst.clear();
+        } catch (e) {}
+        isCameraStopping = false;
       }
 
-      function openBarcodeScanner(mode) {
+      async function openBarcodeScanner(mode) {
         scannerMode = mode || 'stock';
-        el('scannerModeLabel').textContent = scannerMode === 'billing' ? 'Billing Mode (Adds to Cart)' : 'Stock Entry Mode (Updates Qty)';
+        el('scannerModeLabel').textContent = scannerMode === 'billing' ? 'Billing Mode (Adds to Cart)' : 'Stock Entry Mode (Continuous Scan)';
         el('manualBarcodeInput').value = '';
+        const inlineBox = el('scannerInlineResult');
+        if (inlineBox) {
+          inlineBox.classList.add('hidden');
+          inlineBox.innerHTML = '';
+        }
         el('barcodeScannerModal').classList.remove('hidden');
         refreshIcons();
-        startBarcodeCamera();
+        await startBarcodeCamera();
       }
 
-      function startBarcodeCamera() {
-        stopBarcodeCamera();
-        const readerEl = el('barcodeReader');
-        const statusEl = el('scannerStatusText');
-        if (typeof Html5Qrcode === 'undefined') {
-          readerEl.innerHTML = '<div class="p-5 text-center text-slate-300 text-xs">Camera scanner library unavailable offline. Use scanner gun or type code below.</div>';
-          statusEl.textContent = 'Offline fallback active — use manual / scanner gun input';
-          return;
-        }
-        readerEl.innerHTML = '';
-        statusEl.textContent = 'Opening rear camera...';
+      async function startBarcodeCamera() {
+        if (isCameraStarting) return;
+        isCameraStarting = true;
         try {
-          const qr = new Html5Qrcode('barcodeReader');
+          await stopBarcodeCamera();
+          const readerEl = el('barcodeReader');
+          const statusEl = el('scannerStatusText');
+          if (typeof Html5Qrcode === 'undefined') {
+            readerEl.innerHTML = '<div class="p-5 text-center text-slate-300 text-xs">Camera scanner library unavailable offline. Use scanner gun or type code below.</div>';
+            statusEl.textContent = 'Offline fallback active — use manual / scanner gun input';
+            return;
+          }
+          readerEl.innerHTML = '';
+          statusEl.textContent = 'Opening rear camera...';
+          const formats = (typeof Html5QrcodeSupportedFormats !== 'undefined') ? [
+            Html5QrcodeSupportedFormats.CODE_128,
+            Html5QrcodeSupportedFormats.CODE_39,
+            Html5QrcodeSupportedFormats.EAN_13,
+            Html5QrcodeSupportedFormats.EAN_8,
+            Html5QrcodeSupportedFormats.UPC_A,
+            Html5QrcodeSupportedFormats.UPC_E,
+            Html5QrcodeSupportedFormats.QR_CODE
+          ] : undefined;
+          const qr = new Html5Qrcode('barcodeReader', {
+            formatsToSupport: formats,
+            experimentalFeatures: { useBarCodeDetectorIfSupported: true },
+            verbose: false
+          });
           html5QrInstance = qr;
-          qr.start(
+          await qr.start(
             { facingMode: 'environment' },
             {
-              fps: 10,
-              qrbox: { width: 240, height: 130 },
-              aspectRatio: 1.5
+              fps: 12,
+              qrbox: (vw, vh) => ({
+                width: Math.max(180, Math.floor(vw * 0.85)),
+                height: Math.max(95, Math.min(160, Math.floor(vh * 0.45)))
+              })
             },
             (decodedText) => {
               const now = Date.now();
               const clean = String(decodedText || '').trim().toUpperCase();
-              if (!clean) return;
-              if (clean === lastScanCode && (now - lastScanTime) < 1600) return;
+              if (!clean || clean.length < 3) return;
+              if (clean === lastScanCode && (now - lastScanTime) < 1800) return;
               lastScanCode = clean;
               lastScanTime = now;
               handleBarcodeScan(clean, scannerMode);
             },
             () => {}
-          ).then(() => {
-            statusEl.textContent = 'Align barcode inside the box • Supports phone camera & gun';
-          }).catch(() => {
-            readerEl.innerHTML = '<div class="p-5 text-center text-slate-300 text-xs leading-relaxed">Camera permission blocked or unavailable.<br/>Allow Camera permission in App Settings / Chrome, or use a USB/Bluetooth Scanner Gun below.</div>';
-            statusEl.textContent = 'Camera unavailable — scanner gun input ready below';
-          });
+          );
+          statusEl.textContent = 'Camera ready • Align barcode inside the box';
         } catch (err) {
-          readerEl.innerHTML = '<div class="p-5 text-center text-slate-300 text-xs">Could not start camera. Use manual / scanner gun input below.</div>';
+          const readerEl = el('barcodeReader');
+          const statusEl = el('scannerStatusText');
+          readerEl.innerHTML = '<div class="p-5 text-center text-slate-300 text-xs leading-relaxed">Camera permission blocked or unavailable.<br/>Allow Camera permission in App Settings / Chrome, or use a USB/Bluetooth Scanner Gun below.</div>';
+          statusEl.textContent = 'Camera unavailable — scanner gun input ready below';
+        } finally {
+          isCameraStarting = false;
         }
       }
 
@@ -4648,10 +5122,10 @@
             JsBarcode(svgEl, String(code), {
               format: 'CODE128',
               lineColor: '#000000',
-              width: 1.6,
-              height: 32,
+              width: 1.8,
+              height: 36,
               displayValue: false,
-              margin: 2
+              margin: 8
             });
           } catch (e) {}
         }
