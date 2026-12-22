@@ -1689,6 +1689,7 @@
             const latestU = state.users.find((u) => u.id === currentUser.id);
             if (!latestU || !latestU.active) {
               currentUser = null;
+              clearSession();
               el('loginOverlay').classList.remove('hidden');
               showToast('Account access changed. Please sign in again.');
             } else {
@@ -1867,6 +1868,23 @@
       };
       let activeReceiptSale = null;
       let currentUser = null;
+      const SESSION_STORAGE_KEY = 'aashritha_pos_session_v1';
+      function saveSession(user) {
+        try {
+          if (user && user.id) localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(user));
+        } catch (e) {}
+      }
+      function loadSession() {
+        try {
+          const raw = localStorage.getItem(SESSION_STORAGE_KEY);
+          if (!raw) return null;
+          const u = JSON.parse(raw);
+          return (u && u.id && u.username && u.role) ? u : null;
+        } catch (e) { return null; }
+      }
+      function clearSession() {
+        try { localStorage.removeItem(SESSION_STORAGE_KEY); } catch (e) {}
+      }
       const isAdmin = () => !!(currentUser && currentUser.role === 'admin');
       let khataSelected = new Set();
       let reminderQueue = [];
@@ -4542,6 +4560,7 @@
               return;
             }
             currentUser = { id: linked.id, username: linked.username, email: linked.email || rawInput, name: linked.name, role: linked.role };
+            saveSession(currentUser);
             el('loginOverlay').classList.add('hidden');
             el('loginPassword').value = '';
             switchTab('billing');
@@ -4568,6 +4587,7 @@
             });
             firebaseIdToken = authRes.idToken || null;
             currentUser = { id: aliasUser.id, username: aliasUser.username, email: aliasUser.email, name: aliasUser.name, role: aliasUser.role };
+            saveSession(currentUser);
             el('loginOverlay').classList.add('hidden');
             el('loginPassword').value = '';
             switchTab('billing');
@@ -4588,6 +4608,7 @@
             return;
           }
           currentUser = { id: match.id, username: match.username, name: match.name, role: match.role };
+          saveSession(currentUser);
           el('loginOverlay').classList.add('hidden');
           el('loginPassword').value = '';
           switchTab('billing');
@@ -4607,6 +4628,7 @@
 
       el('logoutBtn').addEventListener('click', () => {
         currentUser = null;
+        clearSession();
         firebaseIdToken = null;
         cart = [];
         el('settingsModal').classList.add('hidden');
@@ -5430,6 +5452,19 @@
       bindBarcodeEvents();
       el('loginStoreName').textContent = state.settings.storeName || 'Aashritha Collections';
       ensureDefaultUsers().then(() => {
+        const savedUser = loadSession();
+        if (savedUser) {
+          const matched = (state.users || []).find((u) => u.id === savedUser.id);
+          if (!matched || matched.active !== false) {
+            currentUser = matched
+              ? { id: matched.id, username: matched.username, email: matched.email || savedUser.email, name: matched.name, role: matched.role }
+              : savedUser;
+            el('loginOverlay').classList.add('hidden');
+            switchTab('billing');
+          } else {
+            clearSession();
+          }
+        }
         refreshIcons();
         pullFromCloud(true);
       });
