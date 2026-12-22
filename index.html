@@ -1900,17 +1900,21 @@
       };
 
       const priceOfSize = (item, size) => {
+        const base = Number(item && item.price) || 0;
         if (item && item.sizePrices && item.sizePrices[size] !== undefined && item.sizePrices[size] !== '') {
-          return Number(item.sizePrices[size]) || 0;
+          const sp = Number(item.sizePrices[size]) || 0;
+          if (sp > 0) return sp;
         }
-        return Number(item && item.price) || 0;
+        return base;
       };
 
       const costOfSize = (item, size) => {
+        const base = Number(item && item.cost) || 0;
         if (item && item.sizeCosts && item.sizeCosts[size] !== undefined && item.sizeCosts[size] !== '') {
-          return Number(item.sizeCosts[size]) || 0;
+          const sc = Number(item.sizeCosts[size]) || 0;
+          if (sc > 0) return sc;
         }
-        return Number(item && item.cost) || 0;
+        return base;
       };
 
       const priceRangeOf = (item) => {
@@ -4012,6 +4016,22 @@
           document.querySelectorAll('[data-size-price]').forEach((inp) => { inp.value = defPrice; });
           showToast('Default Cost & MRP copied to all sizes');
         });
+        el('itemPriceField').addEventListener('change', () => {
+          const defPrice = Math.max(0, Math.round(Number(el('itemPriceField').value) || 0));
+          if (defPrice > 0) {
+            document.querySelectorAll('[data-size-price]').forEach((inp) => {
+              if (!Number(inp.value)) inp.value = defPrice;
+            });
+          }
+        });
+        el('itemCostField').addEventListener('change', () => {
+          const defCost = Math.max(0, Math.round(Number(el('itemCostField').value) || 0));
+          if (defCost > 0) {
+            document.querySelectorAll('[data-size-cost]').forEach((inp) => {
+              if (!Number(inp.value)) inp.value = defCost;
+            });
+          }
+        });
 
         el('itemForm').addEventListener('submit', (e) => {
           e.preventDefault();
@@ -4023,20 +4043,24 @@
           document.querySelectorAll('[data-size-qty]').forEach((inp) => {
             sizes[inp.dataset.sizeQty] = Math.max(0, Math.floor(Number(inp.value) || 0));
           });
+          const defCost = Math.max(0, Math.round(Number(el('itemCostField').value) || 0));
+          const defPrice = Math.max(0, Math.round(Number(el('itemPriceField').value) || 0));
           document.querySelectorAll('[data-size-cost]').forEach((inp) => {
-            sizeCosts[inp.dataset.sizeCost] = Math.max(0, Math.round(Number(inp.value) || 0));
+            const v = Math.max(0, Math.round(Number(inp.value) || 0));
+            sizeCosts[inp.dataset.sizeCost] = v > 0 ? v : defCost;
           });
           document.querySelectorAll('[data-size-price]').forEach((inp) => {
-            sizePrices[inp.dataset.sizePrice] = Math.max(0, Math.round(Number(inp.value) || 0));
+            const v = Math.max(0, Math.round(Number(inp.value) || 0));
+            sizePrices[inp.dataset.sizePrice] = v > 0 ? v : defPrice;
           });
           document.querySelectorAll('[data-size-barcode]').forEach((inp) => {
             const code = inp.value.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
             if (code) sizeBarcodes[inp.dataset.sizeBarcode] = code;
           });
-          const costVals = Object.values(sizeCosts);
-          const priceVals = Object.values(sizePrices);
-          const baseCost = costVals.length > 0 ? Math.min(...costVals) : Math.max(0, Math.round(Number(el('itemCostField').value) || 0));
-          const basePrice = priceVals.length > 0 ? Math.min(...priceVals) : Math.max(0, Math.round(Number(el('itemPriceField').value) || 0));
+          const posCosts = Object.values(sizeCosts).filter((v) => v > 0);
+          const posPrices = Object.values(sizePrices).filter((v) => v > 0);
+          const baseCost = posCosts.length > 0 ? Math.min(...posCosts) : defCost;
+          const basePrice = posPrices.length > 0 ? Math.min(...posPrices) : defPrice;
           const record = {
             id: id || ('itm_' + Date.now()),
             name: el('itemNameField').value.trim(),
@@ -5147,13 +5171,15 @@
           listEl.innerHTML = filtered.map((it) => {
             const sizeRows = Object.entries(it.sizes || {}).map(([sz, stockQty]) => {
               const code = (it.sizeBarcodes && it.sizeBarcodes[sz]) || '';
+              const mrpVal = priceOfSize(it, sz);
               const copies = bcCopiesMap[bcKey(it.id, sz)] || 0;
               return `
                 <div class="flex items-center justify-between gap-2 text-xs py-1 px-2 rounded-lg bg-slate-50 border border-slate-200/70">
-                  <div class="min-w-0 flex items-center gap-2">
+                  <div class="min-w-0 flex items-center gap-1.5">
                     <span class="px-1.5 py-0.5 rounded bg-slate-900 text-white text-[10px] font-bold">${escapeHtml(sz)}</span>
                     <span class="font-mono text-[10.5px] font-bold text-indigo-700 truncate">${escapeHtml(code || 'No code')}</span>
-                    <span class="text-[10px] text-slate-400">(${stockQty} stk)</span>
+                    <span class="text-[10px] font-bold ${mrpVal > 0 ? 'text-emerald-700' : 'text-rose-600'}">₹${mrpVal}</span>
+                    <span class="text-[10px] text-slate-400">(${stockQty})</span>
                   </div>
                   <input type="number" min="0" max="200" data-bc-copy="${escapeHtml(bcKey(it.id, sz))}" value="${copies}"
                     class="w-14 text-center py-0.5 rounded-md bg-white border border-slate-300 text-xs font-bold focus:outline-none focus:border-indigo-500" />
@@ -5229,6 +5255,10 @@
         if (labels.length === 0) {
           showToast('Select at least 1 barcode label to print');
           return;
+        }
+        const zeroMrpCount = labels.filter((l) => !Number(l.price)).length;
+        if (zeroMrpCount > 0) {
+          showToast(`Warning: ${zeroMrpCount} label(s) have MRP ₹0 — update item MRP in Stock first`);
         }
         const sheet = el('barcodePrintSheet');
         sheet.innerHTML = labels.map((lb, idx) => `
