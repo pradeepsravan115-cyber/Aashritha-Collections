@@ -253,6 +253,26 @@
   <!-- Toast -->
   <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-[70] px-4 py-2.5 rounded-full bg-slate-900 text-white text-xs font-semibold shadow-lg whitespace-nowrap"></div>
 
+  <!-- Full-Screen Image Zoom Lightbox -->
+  <div id="imageZoomModal" class="hidden fixed inset-0 z-[80] bg-black/95 flex flex-col">
+    <div class="flex items-center justify-between px-4 py-3 text-white shrink-0">
+      <span id="zoomCounter" class="text-xs font-bold">1 / 1</span>
+      <div class="flex items-center gap-2">
+        <button type="button" id="zoomOutBtn" class="w-8 h-8 rounded-full bg-white/15 text-white font-bold text-base">−</button>
+        <button type="button" id="zoomResetBtn" class="px-2.5 h-8 rounded-full bg-white/15 text-white text-[11px] font-bold">1x</button>
+        <button type="button" id="zoomInBtn" class="w-8 h-8 rounded-full bg-white/15 text-white font-bold text-base">+</button>
+        <button type="button" id="closeZoomBtn" class="w-9 h-9 rounded-full bg-white/20 text-white font-bold text-lg ml-1">×</button>
+      </div>
+    </div>
+    <div id="zoomViewport" class="flex-1 overflow-auto flex items-center justify-center p-2 touch-pinch-zoom">
+      <img id="zoomImage" src="" alt="" class="max-w-full max-h-full object-contain transition-transform duration-150 origin-center" />
+    </div>
+    <div class="flex items-center justify-center gap-6 py-3 shrink-0">
+      <button type="button" id="zoomPrevBtn" class="px-4 py-1.5 rounded-full bg-white/15 text-white text-xs font-bold">‹ Prev</button>
+      <button type="button" id="zoomNextBtn" class="px-4 py-1.5 rounded-full bg-white/15 text-white text-xs font-bold">Next ›</button>
+    </div>
+  </div>
+
   <script>
     (function () {
       const FIREBASE_DB_URL = 'https://ashritha-collections-default-rtdb.asia-southeast1.firebasedatabase.app';
@@ -786,6 +806,9 @@
       el('pmImage').addEventListener('click', openZoomLightbox);
       el('pmZoomBtn').addEventListener('click', openZoomLightbox);
       el('closeZoomBtn').addEventListener('click', () => el('imageZoomModal').classList.add('hidden'));
+      el('zoomViewport').addEventListener('click', (e) => {
+        if (e.target === el('zoomViewport')) el('imageZoomModal').classList.add('hidden');
+      });
       el('zoomInBtn').addEventListener('click', () => { zoomScale = Math.min(4, +(zoomScale + 0.5).toFixed(1)); updateZoomView(); });
       el('zoomOutBtn').addEventListener('click', () => { zoomScale = Math.max(1, +(zoomScale - 0.5).toFixed(1)); updateZoomView(); });
       el('zoomResetBtn').addEventListener('click', () => { zoomScale = 1; updateZoomView(); });
@@ -915,26 +938,6 @@
       refreshIcons();
     })();
   </script>
-
-  <!-- Full-Screen Image Zoom Lightbox -->
-  <div id="imageZoomModal" class="hidden fixed inset-0 z-[80] bg-black/95 flex flex-col">
-    <div class="flex items-center justify-between px-4 py-3 text-white shrink-0">
-      <span id="zoomCounter" class="text-xs font-bold">1 / 1</span>
-      <div class="flex items-center gap-2">
-        <button type="button" id="zoomOutBtn" class="w-8 h-8 rounded-full bg-white/15 text-white font-bold text-base">−</button>
-        <button type="button" id="zoomResetBtn" class="px-2.5 h-8 rounded-full bg-white/15 text-white text-[11px] font-bold">1x</button>
-        <button type="button" id="zoomInBtn" class="w-8 h-8 rounded-full bg-white/15 text-white font-bold text-base">+</button>
-        <button type="button" id="closeZoomBtn" class="w-9 h-9 rounded-full bg-white/20 text-white font-bold text-lg ml-1">×</button>
-      </div>
-    </div>
-    <div id="zoomViewport" class="flex-1 overflow-auto flex items-center justify-center p-2 touch-pinch-zoom">
-      <img id="zoomImage" src="" alt="" class="max-w-full max-h-full object-contain transition-transform duration-150 origin-center" />
-    </div>
-    <div class="flex items-center justify-center gap-6 py-3 shrink-0">
-      <button type="button" id="zoomPrevBtn" class="px-4 py-1.5 rounded-full bg-white/15 text-white text-xs font-bold">‹ Prev</button>
-      <button type="button" id="zoomNextBtn" class="px-4 py-1.5 rounded-full bg-white/15 text-white text-xs font-bold">Next ›</button>
-    </div>
-  </div>
 
 </body>
 </html>
