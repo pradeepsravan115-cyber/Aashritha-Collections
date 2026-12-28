@@ -1338,6 +1338,22 @@
     </div>
   </div>
 
+  <!-- Internet Required Lock Overlay -->
+  <div id="offlineOverlay" class="hidden fixed inset-0 z-[120] bg-slate-950/95 flex items-center justify-center p-5">
+    <div class="w-full max-w-sm bg-white rounded-3xl p-6 text-center shadow-2xl space-y-4">
+      <div class="w-14 h-14 rounded-2xl bg-rose-50 text-rose-600 flex items-center justify-center mx-auto">
+        <i data-lucide="wifi-off" class="w-7 h-7"></i>
+      </div>
+      <div class="space-y-1">
+        <h2 class="text-lg font-extrabold text-slate-900">No Internet Connection</h2>
+        <p class="text-xs text-slate-500 leading-relaxed">Aashritha Collections POS requires an active internet connection so live stock, bills, and online orders stay in sync.</p>
+      </div>
+      <button type="button" id="retryInternetBtn" class="w-full py-3 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-sm font-bold transition">
+        Retry Connection
+      </button>
+    </div>
+  </div>
+
   <script>
     (function () {
       'use strict';
@@ -1816,6 +1832,10 @@
             data = await migratePosDataToLiveIfNeeded();
           }
           applyLiveSnapshot(data);
+          // Safety net: if /pos_live/users was missing, preserve/seed users cleanly without touching inventory/sales
+          if (!Array.isArray(state.users) || state.users.length === 0) {
+            await ensureDefaultUsers();
+          }
           if (currentUser) {
             const latestU = state.users.find((u) => u.id === currentUser.id);
             if (!latestU || !latestU.active) {
@@ -1974,10 +1994,11 @@
         }
       }
 
-      function saveState(immediateCloud = true) {
+      function saveState() {
+        // SAFETY: Never execute a blind full PUT /pos_live from saveState().
+        // Each feature writes only its own node (fbPutSettings, fbPutUsers, fbPutItem, fbPutSale, fbAtomicSizeDelta).
         state.updatedAt = new Date().toISOString();
         saveLocalOnly();
-        scheduleCloudPush(immediateCloud);
       }
 
       let state = loadState();
@@ -4448,7 +4469,8 @@
             cloudinaryCloudName: el('setCloudName').value.trim(),
             cloudinaryUploadPreset: el('setUploadPreset').value.trim()
           };
-          saveState();
+          saveLocalOnly();
+          fbPutSettings();
           el('settingsModal').classList.add('hidden');
           renderHeader();
           if (activeTab === 'billing') renderPOS();
@@ -4480,7 +4502,8 @@
                 users: Array.isArray(data.users) && data.users.length > 0 ? data.users : state.users,
                 nextInvoiceNum: Number.isFinite(data.nextInvoiceNum) ? data.nextInvoiceNum : 1001
               };
-              saveState();
+              saveLocalOnly();
+              pushStateToCloudNow();
               switchTab(activeTab);
               showToast('Backup restored successfully');
             } catch (err) {
@@ -4494,7 +4517,8 @@
           askConfirm('Reset sample stock?', 'This replaces your current inventory with the default 10 men\'s wear items. Your bills history will be kept.', () => {
             state.inventory = createSampleInventory();
             cart = [];
-            saveState();
+            saveLocalOnly();
+            fbRequest('/pos_live/inventory', 'PUT', arrayToMap(state.inventory)).then(() => syncPublicCatalog(false)).catch(() => {});
             switchTab(activeTab);
             showToast('Sample stock restored');
           });
@@ -4597,7 +4621,7 @@
             });
           }
           state.users = seeded;
-          saveState();
+          saveLocalOnly();
         }
       }
 
@@ -4719,7 +4743,8 @@
                 active: true
               };
               state.users.unshift(linked);
-              saveState();
+              saveLocalOnly();
+              fbPutUsers();
             }
             if (!linked.active) {
               errEl.textContent = 'This account is disabled. Contact Admin.';
@@ -4831,7 +4856,8 @@
           passwordHash: await hashPassword(pass),
           active: true
         });
-        saveState();
+        saveLocalOnly();
+        fbPutUsers();
         el('newUserName').value = '';
         el('newUserLogin').value = '';
         el('newUserPass').value = '';
@@ -4857,7 +4883,8 @@
           const u = state.users.find((x) => x.id === tog.dataset.toggleUser);
           if (u) {
             u.active = !u.active;
-            saveState();
+            saveLocalOnly();
+            fbPutUsers();
             renderSettingsUsers();
             showToast(`${u.name} ${u.active ? 'enabled' : 'disabled'}`);
           }
@@ -4868,7 +4895,8 @@
           const u = state.users.find((x) => x.id === del.dataset.delUser);
           if (u) {
             state.users = state.users.filter((x) => x.id !== u.id);
-            saveState();
+            saveLocalOnly();
+            fbPutUsers();
             renderSettingsUsers();
             showToast(`Account "${u.username}" removed`);
           }
@@ -5308,7 +5336,8 @@
           const target = state.inventory.find((i) => i.id === focusItemId);
           if (target) {
             ensureItemBarcodes(target, true);
-            saveState();
+            saveLocalOnly();
+            fbPutItem(target);
             el('bcFilterSearch').value = target.name;
             Object.entries(target.sizes || {}).forEach(([sz, q]) => {
               bcCopiesMap[bcKey(target.id, sz)] = Math.max(1, Number(q) || 0);
@@ -5322,7 +5351,7 @@
               if ((Number(q) || 0) > 0) bcCopiesMap[bcKey(it.id, sz)] = Number(q);
             });
           });
-          if (changed) saveState();
+          if (changed) { saveLocalOnly(); state.inventory.forEach((it) => fbPutItem(it)); }
         }
         renderBarcodeLabelsStudio();
         el('barcodeLabelsModal').classList.remove('hidden');
@@ -5562,8 +5591,8 @@
         el('bcPrintBtn').addEventListener('click', printBarcodeLabels);
         el('bcAutoAssignAllBtn').addEventListener('click', () => {
           let total = 0;
-          state.inventory.forEach((it) => { total += ensureItemBarcodes(it, true); });
-          saveState();
+          state.inventory.forEach((it) => { if (ensureItemBarcodes(it, true) > 0) { total++; fbPutItem(it); } });
+          saveLocalOnly();
           renderBarcodeLabelsStudio();
           showToast(total > 0 ? `Assigned ${total} missing barcodes` : 'All items already have barcodes');
         });
@@ -5872,6 +5901,48 @@
         if (openBtn) openBtn.addEventListener('click', () => {
           el('onlineOrdersModal').classList.remove('hidden');
           fetchOnlineOrders(false);
+      // ================= INTERNET REQUIRED GUARD =================
+      async function verifyInternetAndToggleGate(manual = false) {
+        const overlay = el('offlineOverlay');
+        if (!overlay) return;
+        const btn = el('retryInternetBtn');
+        if (!navigator.onLine) {
+          overlay.classList.remove('hidden');
+          refreshIcons();
+          return false;
+        }
+        if (manual && btn) { btn.disabled = true; btn.textContent = 'Checking...'; }
+        try {
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), 5000);
+          const res = await fetch(`${FIREBASE_DB_URL}/pos_live/updatedAt.json?t=${Date.now()}`, {
+            signal: ctrl.signal,
+            cache: 'no-store'
+          });
+          clearTimeout(tid);
+          if (!res.ok) throw new Error('offline');
+          overlay.classList.add('hidden');
+          if (manual) pullFromCloud(true);
+          return true;
+        } catch (err) {
+          overlay.classList.remove('hidden');
+          refreshIcons();
+          if (manual) showToast('Still no internet connection');
+          return false;
+        } finally {
+          if (btn) { btn.disabled = false; btn.textContent = 'Retry Connection'; }
+        }
+      }
+      window.addEventListener('offline', () => {
+        const overlay = el('offlineOverlay');
+        if (overlay) { overlay.classList.remove('hidden'); refreshIcons(); }
+      });
+      window.addEventListener('online', () => { verifyInternetAndToggleGate(true); });
+      if (el('retryInternetBtn')) {
+        el('retryInternetBtn').addEventListener('click', () => verifyInternetAndToggleGate(true));
+      }
+      verifyInternetAndToggleGate(false);
+
           refreshIcons();
         });
         const closeBtn = el('closeOnlineOrdersBtn');
