@@ -472,6 +472,32 @@
 
     <!-- ================= TAB 3: SALES / BILLS ================= -->
     <section id="tab-sales" class="tab-panel hidden fade-in space-y-4">
+      <!-- Online Store Orders Bar -->
+      <div class="glass rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2.5 border border-emerald-200/80 bg-emerald-50/40">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+            <i data-lucide="shopping-bag" class="w-4 h-4"></i>
+          </div>
+          <div class="min-w-0">
+            <p class="text-xs font-extrabold text-slate-900 flex items-center gap-1.5">
+              Online Store Orders
+              <span id="onlinePendingBadge" class="hidden px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-extrabold">0</span>
+            </p>
+            <p class="text-[11px] text-slate-600 truncate">Confirm WhatsApp orders &amp; auto-deduct stock</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" id="syncPublicCatalogBtn" class="px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 flex items-center gap-1.5">
+            <i data-lucide="globe" class="w-3.5 h-3.5"></i>
+            <span>Sync Store</span>
+          </button>
+          <button type="button" id="openOnlineOrdersBtn" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm">
+            <i data-lucide="inbox" class="w-3.5 h-3.5"></i>
+            <span>View Orders</span>
+          </button>
+        </div>
+      </div>
+
       <!-- KPI Bar -->
       <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div class="glass rounded-2xl p-4">
@@ -842,6 +868,23 @@
           </div>
         </div>
 
+        <!-- Online Store Product Photo -->
+        <div class="rounded-2xl bg-slate-50 border border-slate-200/90 p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2">
+            <label class="text-xs font-bold text-slate-700">Product Photo (Online Store)</label>
+            <label class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[10.5px] font-bold cursor-pointer hover:bg-slate-800 flex items-center gap-1">
+              <i data-lucide="camera" class="w-3 h-3"></i>
+              <span id="itemPhotoUploadLabel">Upload Photo</span>
+              <input id="itemPhotoFileInput" type="file" accept="image/*" class="hidden" />
+            </label>
+          </div>
+          <div class="flex items-center gap-2.5">
+            <img id="itemPhotoPreview" src="" alt="" class="hidden w-12 h-14 rounded-lg object-cover border border-slate-200 shrink-0" />
+            <input id="itemPhotoUrlField" type="url" placeholder="Auto-filled on upload, or paste image URL"
+              class="flex-1 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs focus:outline-none focus:border-slate-900" />
+          </div>
+        </div>
+
         <!-- Size Type, Quantities, Cost & Price -->
         <div class="pt-2 border-t border-slate-100 space-y-2">
           <div class="flex flex-wrap items-center justify-between gap-2">
@@ -1056,6 +1099,14 @@
             <label class="block text-xs font-semibold text-slate-600 mb-1">Low Stock Alert (&le;)</label>
             <input id="setLowStock" type="number" min="0" max="50" class="w-full px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm" />
           </div>
+        </div>
+        <div class="rounded-2xl bg-sky-50/70 border border-sky-200/80 p-3 space-y-2">
+          <p class="text-[11px] font-bold uppercase tracking-wider text-sky-900">Online Store Photo Upload (Cloudinary Free)</p>
+          <div class="grid grid-cols-2 gap-2">
+            <input id="setCloudName" type="text" placeholder="Cloud Name" class="px-2.5 py-1.5 rounded-lg bg-white border border-sky-200 text-xs" />
+            <input id="setUploadPreset" type="text" placeholder="Unsigned Preset" class="px-2.5 py-1.5 rounded-lg bg-white border border-sky-200 text-xs" />
+          </div>
+          <p class="text-[10px] text-sky-800/80">Once set, tapping Upload Photo in Stock saves straight to Cloudinary (₹0).</p>
         </div>
         <div class="rounded-2xl bg-slate-50 border border-slate-200/90 p-3.5 space-y-2.5">
           <div class="flex items-center justify-between">
@@ -1471,6 +1522,7 @@
           payload[size] = { '.sv': { increment: delta } };
           await fbRequest(`/pos_live/inventory/${encodeURIComponent(itemId)}/sizes`, 'PATCH', payload);
           setCloudStatus('live', 'Live');
+          schedulePublicCatalogSync();
         } catch (err) {
           handleCloudWriteError(err);
         }
@@ -1481,6 +1533,7 @@
         try {
           await fbRequest(`/pos_live/inventory/${encodeURIComponent(item.id)}`, 'PUT', item);
           setCloudStatus('live', 'Live');
+          schedulePublicCatalogSync();
         } catch (err) {
           handleCloudWriteError(err);
         }
@@ -1491,6 +1544,7 @@
         try {
           await fbRequest(`/pos_live/inventory/${encodeURIComponent(itemId)}`, 'DELETE');
           setCloudStatus('live', 'Live');
+          schedulePublicCatalogSync();
         } catch (err) {
           handleCloudWriteError(err);
         }
@@ -3189,6 +3243,14 @@
         el('itemColorField').value = item ? (item.color || '') : '';
         el('itemCostField').value = item ? (item.cost ?? 0) : '';
         el('itemPriceField').value = item ? (item.price ?? 0) : '';
+        const pUrl = item && item.photoUrl ? item.photoUrl : '';
+        el('itemPhotoUrlField').value = pUrl;
+        if (pUrl) {
+          el('itemPhotoPreview').src = pUrl;
+          el('itemPhotoPreview').classList.remove('hidden');
+        } else {
+          el('itemPhotoPreview').classList.add('hidden');
+        }
         const sType = item ? (item.sizeType || 'alpha') : 'alpha';
         el('itemSizeTypeField').value = sType;
         renderSizeInputs(sType, item);
@@ -4092,7 +4154,8 @@
             sizes,
             sizeCosts,
             sizePrices,
-            sizeBarcodes
+            sizeBarcodes,
+            photoUrl: el('itemPhotoUrlField').value.trim()
           };
           ensureItemBarcodes(record, true);
           if (id) {
@@ -4265,6 +4328,8 @@
           el('setStoreGst').value = state.settings.gstin || '';
           el('setLowStock').value = state.settings.lowStockThreshold ?? 2;
           el('setFooterNote').value = state.settings.footerNote || '';
+          el('setCloudName').value = state.settings.cloudinaryCloudName || '';
+          el('setUploadPreset').value = state.settings.cloudinaryUploadPreset || '';
           renderSettingsUsers();
           el('settingsModal').classList.remove('hidden');
         });
@@ -4278,7 +4343,9 @@
             address: el('setStoreAddress').value.trim(),
             gstin: el('setStoreGst').value.trim().toUpperCase(),
             lowStockThreshold: Math.max(0, Math.floor(Number(el('setLowStock').value) || 0)),
-            footerNote: el('setFooterNote').value.trim()
+            footerNote: el('setFooterNote').value.trim(),
+            cloudinaryCloudName: el('setCloudName').value.trim(),
+            cloudinaryUploadPreset: el('setUploadPreset').value.trim()
           };
           saveState();
           el('settingsModal').classList.add('hidden');
@@ -5448,8 +5515,257 @@
 
       // Init: seed defaults if needed, then pull live data from Firebase RTDB
 
+
+      // ================= ONLINE STORE SYNC, PHOTO UPLOAD & ORDERS =================
+      let onlineOrders = [];
+      let onlineOrderFilter = 'pending';
+      let publicCatalogSyncTimer = null;
+
+      function buildPublicCatalogPayload() {
+        const out = {};
+        (state.inventory || []).forEach((it) => {
+          if (!it || !it.id || !it.name) return;
+          out[it.id] = {
+            id: it.id,
+            name: it.name,
+            brand: it.brand || '',
+            category: it.category || 'Shirts',
+            color: it.color || '',
+            price: Number(it.price) || 0,
+            sizeType: it.sizeType || 'alpha',
+            sizes: it.sizes || {},
+            sizePrices: it.sizePrices || {},
+            photoUrl: it.photoUrl || '',
+            updatedAt: new Date().toISOString()
+          };
+        });
+        return out;
+      }
+
+      async function syncPublicCatalog(manualToast = false) {
+        if (!FIREBASE_DB_URL) return;
+        try {
+          const payload = buildPublicCatalogPayload();
+          await fbRequest('/public_catalog', 'PUT', payload);
+          if (manualToast) showToast(`Online store synced (${Object.keys(payload).length} items)`);
+        } catch (err) {
+          if (manualToast) showToast('Online store sync failed — check Firebase rules for /public_catalog');
+        }
+      }
+
+      function schedulePublicCatalogSync() {
+        clearTimeout(publicCatalogSyncTimer);
+        publicCatalogSyncTimer = setTimeout(() => syncPublicCatalog(false), 600);
+      }
+
+      async function fetchOnlineOrders(openToast = false) {
+        if (!FIREBASE_DB_URL) return;
+        try {
+          const res = await fetch(`${FIREBASE_DB_URL}/shop_orders.json`);
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          const data = await res.json();
+          const list = data && typeof data === 'object' ? Object.values(data) : [];
+          onlineOrders = list.filter((o) => o && o.id).sort((a, b) => String(b.createdAt || '').localeCompare(String(a.createdAt || '')));
+          const pendingCount = onlineOrders.filter((o) => o.status === 'pending').length;
+          const badge = el('onlinePendingBadge');
+          if (badge) {
+            badge.textContent = pendingCount;
+            badge.classList.toggle('hidden', pendingCount === 0);
+          }
+          renderOnlineOrdersList();
+          if (openToast) showToast(`Loaded ${onlineOrders.length} online order(s)`);
+        } catch (err) {
+          if (openToast) showToast('Could not load online orders — check Firebase rules for /shop_orders');
+        }
+      }
+
+      function renderOnlineOrdersList() {
+        const listEl = el('onlineOrdersList');
+        if (!listEl) return;
+        const filtered = onlineOrders.filter((o) => onlineOrderFilter === 'all' || o.status === onlineOrderFilter);
+        if (filtered.length === 0) {
+          listEl.innerHTML = `<div class="py-12 text-center text-xs text-slate-400">No ${escapeHtml(onlineOrderFilter)} online orders.</div>`;
+          return;
+        }
+        listEl.innerHTML = filtered.map((o) => {
+          const c = o.customer || {};
+          const itemsHtml = (o.items || []).map((it) =>
+            `<div class="flex justify-between text-xs text-slate-700"><span>${escapeHtml(it.name)} <strong>(${escapeHtml(it.size)})</strong> × ${Number(it.qty) || 1}</span><span class="font-bold">${fmtINR((Number(it.price) || 0) * (Number(it.qty) || 1))}</span></div>`
+          ).join('');
+          const statusCls = o.status === 'confirmed'
+            ? 'bg-emerald-100 text-emerald-800'
+            : o.status === 'cancelled'
+              ? 'bg-slate-200 text-slate-600'
+              : 'bg-amber-100 text-amber-800';
+          const cleanPhone = String(c.phone || '').replace(/[^0-9]/g, '').slice(-10);
+          const waMsg = encodeURIComponent(
+            `Hello ${c.name || ''}, your Aashritha Collections order *${o.id}* is *${o.status === 'confirmed' ? 'CONFIRMED' : 'UPDATED'}*! Total items: ${fmtINR(o.subtotal || 0)}. We will share courier tracking once dispatched.`
+          );
+          return `
+            <div class="rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-2.5">
+              <div class="flex items-start justify-between gap-2">
+                <div>
+                  <p class="text-xs font-extrabold text-slate-900">${escapeHtml(o.id)} • ${escapeHtml(c.name || 'Customer')}</p>
+                  <p class="text-[11px] text-slate-500">${escapeHtml(c.phone || '')} • ${escapeHtml(c.city || '')} ${escapeHtml(c.pincode || '')}</p>
+                  <p class="text-[11px] text-slate-500">${escapeHtml(c.address || '')}</p>
+                </div>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold uppercase shrink-0 ${statusCls}">${escapeHtml(o.status || 'pending')}</span>
+              </div>
+              <div class="rounded-xl bg-white border border-slate-200/80 p-2.5 space-y-1">${itemsHtml}</div>
+              <div class="flex items-center justify-between gap-2 flex-wrap">
+                <span class="text-xs font-extrabold text-slate-900">Subtotal: ${fmtINR(o.subtotal || 0)}</span>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                  ${cleanPhone.length === 10 ? `<a href="https://wa.me/91${cleanPhone}?text=${waMsg}" target="_blank" rel="noopener" class="px-2.5 py-1.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-[11px] font-bold">Reply WA</a>` : ''}
+                  ${o.status === 'pending' ? `
+                    <button type="button" data-confirm-ord="${escapeHtml(o.id)}" class="px-3 py-1.5 rounded-xl bg-slate-900 text-white text-[11px] font-bold">Confirm &amp; Deduct Stock</button>
+                    <button type="button" data-cancel-ord="${escapeHtml(o.id)}" class="px-2.5 py-1.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-[11px] font-bold">Cancel</button>
+                  ` : ''}
+                </div>
+              </div>
+            </div>`;
+        }).join('');
+
+        listEl.querySelectorAll('[data-confirm-ord]').forEach((btn) => {
+          btn.addEventListener('click', () => confirmOnlineOrder(btn.dataset.confirmOrd));
+        });
+        listEl.querySelectorAll('[data-cancel-ord]').forEach((btn) => {
+          btn.addEventListener('click', () => cancelOnlineOrder(btn.dataset.cancelOrd));
+        });
+      }
+
+      async function confirmOnlineOrder(orderId) {
+        const order = onlineOrders.find((o) => o.id === orderId);
+        if (!order || order.status !== 'pending') return;
+        for (const line of (order.items || [])) {
+          const qty = Math.max(0, Math.floor(Number(line.qty) || 0));
+          if (!line.itemId || !line.size || !qty) continue;
+          const invItem = state.inventory.find((i) => i.id === line.itemId);
+          if (invItem) {
+            if (!invItem.sizes) invItem.sizes = {};
+            const cur = Number(invItem.sizes[line.size]) || 0;
+            invItem.sizes[line.size] = Math.max(0, cur - qty);
+          }
+          await fbAtomicSizeDelta(line.itemId, line.size, -qty);
+        }
+        order.status = 'confirmed';
+        order.confirmedAt = new Date().toISOString();
+        saveLocalOnly();
+        try {
+          await fbRequest(`/shop_orders/${encodeURIComponent(orderId)}`, 'PATCH', {
+            status: 'confirmed',
+            confirmedAt: order.confirmedAt
+          });
+        } catch (e) {}
+        await syncPublicCatalog(false);
+        renderOnlineOrdersList();
+        if (activeTab === 'stock') renderStock();
+        if (activeTab === 'billing') renderPOS();
+        const pendingCount = onlineOrders.filter((o) => o.status === 'pending').length;
+        const badge = el('onlinePendingBadge');
+        if (badge) {
+          badge.textContent = pendingCount;
+          badge.classList.toggle('hidden', pendingCount === 0);
+        }
+        showToast(`${orderId} confirmed — stock deducted & online store updated`);
+      }
+
+      async function cancelOnlineOrder(orderId) {
+        const order = onlineOrders.find((o) => o.id === orderId);
+        if (!order || order.status !== 'pending') return;
+        order.status = 'cancelled';
+        try {
+          await fbRequest(`/shop_orders/${encodeURIComponent(orderId)}`, 'PATCH', { status: 'cancelled' });
+        } catch (e) {}
+        renderOnlineOrdersList();
+        const pendingCount = onlineOrders.filter((o) => o.status === 'pending').length;
+        const badge = el('onlinePendingBadge');
+        if (badge) {
+          badge.textContent = pendingCount;
+          badge.classList.toggle('hidden', pendingCount === 0);
+        }
+        showToast(`${orderId} cancelled (stock unchanged)`);
+      }
+
+      function bindOnlineStoreEvents() {
+        const openBtn = el('openOnlineOrdersBtn');
+        if (openBtn) openBtn.addEventListener('click', () => {
+          el('onlineOrdersModal').classList.remove('hidden');
+          fetchOnlineOrders(false);
+          refreshIcons();
+        });
+        const closeBtn = el('closeOnlineOrdersBtn');
+        if (closeBtn) closeBtn.addEventListener('click', () => el('onlineOrdersModal').classList.add('hidden'));
+        const refBtn = el('refreshOnlineOrdersBtn');
+        if (refBtn) refBtn.addEventListener('click', () => fetchOnlineOrders(true));
+        const syncBtn = el('syncPublicCatalogBtn');
+        if (syncBtn) syncBtn.addEventListener('click', () => syncPublicCatalog(true));
+
+        document.querySelectorAll('.ord-filter-btn').forEach((b) => {
+          b.addEventListener('click', () => {
+            onlineOrderFilter = b.dataset.ordFilter;
+            document.querySelectorAll('.ord-filter-btn').forEach((x) => {
+              const active = x.dataset.ordFilter === onlineOrderFilter;
+              x.className = `ord-filter-btn px-3 py-1.5 rounded-full text-xs font-bold ${active ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`;
+            });
+            renderOnlineOrdersList();
+          });
+        });
+
+        const photoInput = el('itemPhotoFileInput');
+        if (photoInput) {
+          photoInput.addEventListener('change', async (e) => {
+            const file = e.target.files && e.target.files[0];
+            if (!file) return;
+            const cloudName = (state.settings.cloudinaryCloudName || '').trim();
+            const preset = (state.settings.cloudinaryUploadPreset || '').trim();
+            if (!cloudName || !preset) {
+              showToast('Set Cloudinary Cloud Name & Preset in Settings first (or paste URL)');
+              e.target.value = '';
+              return;
+            }
+            const lbl = el('itemPhotoUploadLabel');
+            lbl.textContent = 'Uploading...';
+            try {
+              const fd = new FormData();
+              fd.append('file', file);
+              fd.append('upload_preset', preset);
+              const res = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`, {
+                method: 'POST',
+                body: fd
+              });
+              const data = await res.json();
+              if (!res.ok || !data.secure_url) throw new Error(data.error?.message || 'Upload failed');
+              const optUrl = data.secure_url.replace('/upload/', '/upload/f_auto,q_auto,w_800/');
+              el('itemPhotoUrlField').value = optUrl;
+              el('itemPhotoPreview').src = optUrl;
+              el('itemPhotoPreview').classList.remove('hidden');
+              showToast('Photo uploaded cleanly');
+            } catch (err) {
+              showToast('Photo upload failed — check Cloudinary preset is Unsigned');
+            } finally {
+              lbl.textContent = 'Upload Photo';
+              e.target.value = '';
+            }
+          });
+        }
+        const photoUrlInp = el('itemPhotoUrlField');
+        if (photoUrlInp) {
+          photoUrlInp.addEventListener('input', () => {
+            const v = photoUrlInp.value.trim();
+            if (v) {
+              el('itemPhotoPreview').src = v;
+              el('itemPhotoPreview').classList.remove('hidden');
+            } else {
+              el('itemPhotoPreview').classList.add('hidden');
+            }
+          });
+        }
+      }
+
       bindEvents();
       bindBarcodeEvents();
+      bindOnlineStoreEvents();
+      fetchOnlineOrders(false);
       el('loginStoreName').textContent = state.settings.storeName || 'Aashritha Collections';
       ensureDefaultUsers().then(() => {
         const savedUser = loadSession();
@@ -5470,5 +5786,39 @@
       });
     })();
   </script>
+
+  <!-- Online Store Orders Modal -->
+  <div id="onlineOrdersModal" class="hidden fixed inset-0 z-[55] flex items-center justify-center p-3 sm:p-4 bg-slate-900/50 backdrop-blur-[2px]">
+    <div class="bg-white w-full max-w-2xl rounded-3xl shadow-2xl max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-emerald-600 text-white flex items-center justify-center shrink-0">
+            <i data-lucide="shopping-bag" class="w-4 h-4"></i>
+          </div>
+          <div class="min-w-0">
+            <h3 class="text-base font-extrabold text-slate-900 truncate">Online Store Orders</h3>
+            <p class="text-[11px] text-slate-500">Confirm orders to deduct stock &amp; mark Sold Out</p>
+          </div>
+        </div>
+        <div class="flex items-center gap-2 shrink-0">
+          <button type="button" id="refreshOnlineOrdersBtn" class="px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-xs font-bold text-slate-700 flex items-center gap-1">
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i> Refresh
+          </button>
+          <button type="button" id="closeOnlineOrdersBtn" class="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 flex items-center justify-center">
+            <i data-lucide="x" class="w-5 h-5"></i>
+          </button>
+        </div>
+      </div>
+
+      <div class="px-5 pt-3 flex items-center gap-2">
+        <button type="button" data-ord-filter="pending" class="ord-filter-btn px-3 py-1.5 rounded-full text-xs font-bold bg-slate-900 text-white">Pending</button>
+        <button type="button" data-ord-filter="confirmed" class="ord-filter-btn px-3 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700">Confirmed</button>
+        <button type="button" data-ord-filter="all" class="ord-filter-btn px-3 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700">All</button>
+      </div>
+
+      <div id="onlineOrdersList" class="flex-1 overflow-y-auto p-5 space-y-3"></div>
+    </div>
+  </div>
+
 </body>
 </html>
