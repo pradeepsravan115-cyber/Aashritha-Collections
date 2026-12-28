@@ -629,6 +629,35 @@
         </div>
       </div>
 
+      <!-- Channel Filter & Store vs Online Split -->
+      <div class="exec-card rounded-2xl p-4 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <p class="text-xs font-extrabold uppercase tracking-wider text-slate-700">Sales Channel Breakdown</p>
+          <div class="flex items-center gap-1.5" id="repChannelFilterBar">
+            <button type="button" data-rep-channel="all" class="rep-ch-btn px-3 py-1 rounded-full text-[11px] font-bold bg-slate-900 text-white">Combined</button>
+            <button type="button" data-rep-channel="store" class="rep-ch-btn px-3 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700">Store Only</button>
+            <button type="button" data-rep-channel="online" class="rep-ch-btn px-3 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-700">Online Only</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+          <div class="rounded-xl bg-slate-50 border border-slate-200 p-3">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-slate-500">Store (Walk-in)</p>
+            <p id="repSplitStoreRev" class="text-lg font-extrabold text-slate-900 mt-0.5 tabular-nums">₹0</p>
+            <p id="repSplitStoreSub" class="text-[10.5px] font-semibold text-slate-500">0 bills • Profit ₹0</p>
+          </div>
+          <div class="rounded-xl bg-emerald-50/70 border border-emerald-200 p-3">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-emerald-700">Online (WhatsApp)</p>
+            <p id="repSplitOnlineRev" class="text-lg font-extrabold text-emerald-800 mt-0.5 tabular-nums">₹0</p>
+            <p id="repSplitOnlineSub" class="text-[10.5px] font-semibold text-emerald-700">0 orders • Profit ₹0</p>
+          </div>
+          <div class="rounded-xl bg-indigo-50/70 border border-indigo-200 p-3">
+            <p class="text-[10px] font-bold uppercase tracking-wider text-indigo-700">Combined Total</p>
+            <p id="repSplitAllRev" class="text-lg font-extrabold text-indigo-900 mt-0.5 tabular-nums">₹0</p>
+            <p id="repSplitAllSub" class="text-[10.5px] font-semibold text-indigo-700">0 total • Profit ₹0</p>
+          </div>
+        </div>
+      </div>
+
       <!-- Boardroom KPI Row -->
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
         <div class="exec-card rounded-2xl p-4 border-t-[3px] border-t-slate-900">
@@ -1521,8 +1550,12 @@
           const payload = {};
           payload[size] = { '.sv': { increment: delta } };
           await fbRequest(`/pos_live/inventory/${encodeURIComponent(itemId)}/sizes`, 'PATCH', payload);
+          // Atomically mirror exact same stock delta to /public_catalog so customers see Sold Out instantly
+          try {
+            await fbRequest(`/public_catalog/${encodeURIComponent(itemId)}/sizes`, 'PATCH', payload);
+            await fbRequest(`/public_catalog/${encodeURIComponent(itemId)}/updatedAt`, 'PUT', new Date().toISOString());
+          } catch (pubErr) {}
           setCloudStatus('live', 'Live');
-          schedulePublicCatalogSync();
         } catch (err) {
           handleCloudWriteError(err);
         }
@@ -2506,6 +2539,7 @@
           paid: totals.paid,
           due: totals.due,
           payments,
+          channel: 'store',
           status: 'active'
         };
 
@@ -3570,10 +3604,35 @@
       }
 
       // ================= TAB 5: REPORTS =================
+      let activeReportChannel = 'all';
       function renderReports() {
         if (!isAdmin()) return;
 
-        const activeSales = state.sales.filter((s) => s.status !== 'cancelled');
+        const allActiveSales = state.sales.filter((s) => s.status !== 'cancelled');
+        const storeSales = allActiveSales.filter((s) => (s.channel || 'store') !== 'online');
+        const onlineSales = allActiveSales.filter((s) => s.channel === 'online');
+
+        const storeRev = storeSales.reduce((a, b) => a + (Number(b.total) || 0), 0);
+        const storeProf = storeSales.reduce((a, b) => a + (Number(b.profit) || 0), 0);
+        const onlineRev = onlineSales.reduce((a, b) => a + (Number(b.total) || 0), 0);
+        const onlineProf = onlineSales.reduce((a, b) => a + (Number(b.profit) || 0), 0);
+        const combRev = storeRev + onlineRev;
+        const combProf = storeProf + onlineProf;
+
+        if (el('repSplitStoreRev')) {
+          el('repSplitStoreRev').textContent = fmtINR(storeRev);
+          el('repSplitStoreSub').textContent = `${storeSales.length} bill${storeSales.length !== 1 ? 's' : ''} • Profit ${fmtINR(storeProf)}`;
+          el('repSplitOnlineRev').textContent = fmtINR(onlineRev);
+          el('repSplitOnlineSub').textContent = `${onlineSales.length} order${onlineSales.length !== 1 ? 's' : ''} • Profit ${fmtINR(onlineProf)}`;
+          el('repSplitAllRev').textContent = fmtINR(combRev);
+          el('repSplitAllSub').textContent = `${allActiveSales.length} total • Profit ${fmtINR(combProf)}`;
+        }
+
+        const activeSales = activeReportChannel === 'online'
+          ? onlineSales
+          : activeReportChannel === 'store'
+            ? storeSales
+            : allActiveSales;
         const totalRev = activeSales.reduce((a, b) => a + (Number(b.total) || 0), 0);
         const totalProfit = activeSales.reduce((a, b) => a + (Number(b.profit) || 0), 0);
         const totalDue = activeSales.reduce((a, b) => a + (Number(b.due) || 0), 0);
@@ -5560,8 +5619,15 @@
 
       async function fetchOnlineOrders(openToast = false) {
         if (!FIREBASE_DB_URL) return;
+        const listEl = el('onlineOrdersList');
+        if (listEl && openToast) {
+          listEl.innerHTML = '<div class="py-10 text-center text-xs text-slate-400">Loading orders...</div>';
+        }
         try {
-          const res = await fetch(`${FIREBASE_DB_URL}/shop_orders.json`);
+          const ctrl = new AbortController();
+          const tid = setTimeout(() => ctrl.abort(), 8000);
+          const res = await fetch(`${FIREBASE_DB_URL}/shop_orders.json`, { signal: ctrl.signal });
+          clearTimeout(tid);
           if (!res.ok) throw new Error('HTTP ' + res.status);
           const data = await res.json();
           const list = data && typeof data === 'object' ? Object.values(data) : [];
@@ -5647,8 +5713,57 @@
           }
           await fbAtomicSizeDelta(line.itemId, line.size, -qty);
         }
+        const nowIso = new Date().toISOString();
+        const saleItems = (order.items || []).map((line) => {
+          const invItem = state.inventory.find((i) => i.id === line.itemId);
+          const unitCost = invItem ? costOfSize(invItem, line.size) : 0;
+          const unitPrice = Number(line.price) || (invItem ? priceOfSize(invItem, line.size) : 0);
+          const qty = Math.max(0, Math.floor(Number(line.qty) || 0));
+          return {
+            itemId: line.itemId,
+            name: line.name,
+            size: line.size,
+            qty,
+            price: unitPrice,
+            cost: unitCost
+          };
+        });
+        const saleSub = saleItems.reduce((s, it) => s + it.price * it.qty, 0);
+        const saleCost = saleItems.reduce((s, it) => s + it.cost * it.qty, 0);
+        const invNo = `${(state.settings.invoicePrefix || 'AC').toUpperCase()}-ON-${order.id.replace('ORD', '')}`;
+        const onlineSale = {
+          id: 'sale_on_' + order.id,
+          invoiceNo: invNo,
+          orderId: order.id,
+          date: nowIso,
+          channel: 'online',
+          customerName: (order.customer && order.customer.name) || 'Online Customer',
+          customerPhone: (order.customer && order.customer.phone) || '',
+          billedBy: currentUser ? currentUser.name : 'Online Store',
+          items: saleItems,
+          subtotal: saleSub,
+          discountType: 'flat',
+          discountValue: 0,
+          discount: 0,
+          gstRate: 0,
+          tax: 0,
+          total: saleSub,
+          costTotal: saleCost,
+          profit: saleSub - saleCost,
+          paymentMode: 'WhatsApp/UPI',
+          paid: saleSub,
+          due: 0,
+          payments: [{ date: nowIso, amount: saleSub, mode: 'UPI' }],
+          status: 'active'
+        };
+        if (!state.sales.some((s) => s.id === onlineSale.id)) {
+          state.sales.unshift(onlineSale);
+          await fbPutSale(onlineSale);
+        }
+
         order.status = 'confirmed';
-        order.confirmedAt = new Date().toISOString();
+        order.confirmedAt = nowIso;
+        state.updatedAt = nowIso;
         saveLocalOnly();
         try {
           await fbRequest(`/shop_orders/${encodeURIComponent(orderId)}`, 'PATCH', {
@@ -5699,6 +5814,17 @@
         if (refBtn) refBtn.addEventListener('click', () => fetchOnlineOrders(true));
         const syncBtn = el('syncPublicCatalogBtn');
         if (syncBtn) syncBtn.addEventListener('click', () => syncPublicCatalog(true));
+
+        document.querySelectorAll('.rep-ch-btn').forEach((b) => {
+          b.addEventListener('click', () => {
+            activeReportChannel = b.dataset.repChannel;
+            document.querySelectorAll('.rep-ch-btn').forEach((x) => {
+              const active = x.dataset.repChannel === activeReportChannel;
+              x.className = `rep-ch-btn px-3 py-1 rounded-full text-[11px] font-bold ${active ? 'bg-slate-900 text-white' : 'bg-slate-100 text-slate-700'}`;
+            });
+            renderReports();
+          });
+        });
 
         document.querySelectorAll('.ord-filter-btn').forEach((b) => {
           b.addEventListener('click', () => {
@@ -5788,7 +5914,7 @@
   </script>
 
   <!-- Online Store Orders Modal -->
-  <div id="onlineOrdersModal" class="hidden fixed inset-0 z-[55] flex items-center justify-center p-3 sm:p-4 bg-slate-900/50 backdrop-blur-[2px]">
+  <div id="onlineOrdersModal" class="hidden fixed inset-0 z-[55] flex items-center justify-center p-3 sm:p-4 bg-slate-900/60">
     <div class="bg-white w-full max-w-2xl rounded-3xl shadow-2xl max-h-[90vh] flex flex-col overflow-hidden">
       <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between gap-3">
         <div class="flex items-center gap-2.5 min-w-0">
