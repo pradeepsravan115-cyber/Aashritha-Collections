@@ -897,20 +897,24 @@
           </div>
         </div>
 
-        <!-- Online Store Product Photo -->
+        <!-- Online Store Product Photos (Multi-Upload) -->
         <div class="rounded-2xl bg-slate-50 border border-slate-200/90 p-3 space-y-2">
           <div class="flex items-center justify-between gap-2">
-            <label class="text-xs font-bold text-slate-700">Product Photo (Online Store)</label>
-            <label class="px-2.5 py-1 rounded-lg bg-slate-900 text-white text-[10.5px] font-bold cursor-pointer hover:bg-slate-800 flex items-center gap-1">
-              <i data-lucide="camera" class="w-3 h-3"></i>
-              <span id="itemPhotoUploadLabel">Upload Photo</span>
-              <input id="itemPhotoFileInput" type="file" accept="image/*" class="hidden" />
+            <div>
+              <label class="text-xs font-bold text-slate-700">Product Photos (Multiple Allowed)</label>
+              <p class="text-[10px] text-slate-500">Same Item Name + different Color auto-groups in Online Store.</p>
+            </div>
+            <label class="px-2.5 py-1.5 rounded-lg bg-slate-900 text-white text-[10.5px] font-bold cursor-pointer hover:bg-slate-800 flex items-center gap-1 shrink-0">
+              <i data-lucide="images" class="w-3 h-3"></i>
+              <span id="itemPhotoUploadLabel">+ Upload Photos</span>
+              <input id="itemPhotoFileInput" type="file" accept="image/*" multiple class="hidden" />
             </label>
           </div>
-          <div class="flex items-center gap-2.5">
-            <img id="itemPhotoPreview" src="" alt="" class="hidden w-12 h-14 rounded-lg object-cover border border-slate-200 shrink-0" />
-            <input id="itemPhotoUrlField" type="url" placeholder="Auto-filled on upload, or paste image URL"
-              class="flex-1 px-3 py-2 rounded-xl bg-white border border-slate-200 text-xs focus:outline-none focus:border-slate-900" />
+          <div id="itemPhotosGrid" class="flex flex-wrap gap-2"></div>
+          <div class="flex items-center gap-2">
+            <input id="itemPhotoUrlField" type="url" placeholder="Or paste image URL & tap Add"
+              class="flex-1 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs focus:outline-none focus:border-slate-900" />
+            <button type="button" id="addItemPhotoUrlBtn" class="px-3 py-1.5 rounded-xl bg-white border border-slate-300 text-xs font-bold text-slate-700 hover:bg-slate-100">Add</button>
           </div>
         </div>
 
@@ -3310,14 +3314,11 @@
         el('itemColorField').value = item ? (item.color || '') : '';
         el('itemCostField').value = item ? (item.cost ?? 0) : '';
         el('itemPriceField').value = item ? (item.price ?? 0) : '';
-        const pUrl = item && item.photoUrl ? item.photoUrl : '';
-        el('itemPhotoUrlField').value = pUrl;
-        if (pUrl) {
-          el('itemPhotoPreview').src = pUrl;
-          el('itemPhotoPreview').classList.remove('hidden');
-        } else {
-          el('itemPhotoPreview').classList.add('hidden');
-        }
+        currentItemPhotos = (item && Array.isArray(item.photos) && item.photos.length > 0)
+          ? [...item.photos]
+          : (item && item.photoUrl ? [item.photoUrl] : []);
+        el('itemPhotoUrlField').value = '';
+        renderItemPhotosGrid();
         const sType = item ? (item.sizeType || 'alpha') : 'alpha';
         el('itemSizeTypeField').value = sType;
         renderSizeInputs(sType, item);
@@ -4247,7 +4248,8 @@
             sizeCosts,
             sizePrices,
             sizeBarcodes,
-            photoUrl: el('itemPhotoUrlField').value.trim()
+            photoUrl: currentItemPhotos[0] || el('itemPhotoUrlField').value.trim() || '',
+            photos: currentItemPhotos.length > 0 ? [...currentItemPhotos] : (el('itemPhotoUrlField').value.trim() ? [el('itemPhotoUrlField').value.trim()] : [])
           };
           ensureItemBarcodes(record, true);
           if (id) {
@@ -5627,7 +5629,8 @@
             sizeType: it.sizeType || 'alpha',
             sizes: it.sizes || {},
             sizePrices: it.sizePrices || {},
-            photoUrl: it.photoUrl || '',
+            photoUrl: (Array.isArray(it.photos) && it.photos[0]) ? it.photos[0] : (it.photoUrl || ''),
+            photos: Array.isArray(it.photos) && it.photos.length > 0 ? it.photos : (it.photoUrl ? [it.photoUrl] : []),
             updatedAt: new Date().toISOString()
           };
         });
@@ -5834,6 +5837,29 @@
         showToast(`${orderId} cancelled (stock unchanged)`);
       }
 
+      let currentItemPhotos = [];
+      function renderItemPhotosGrid() {
+        const grid = el('itemPhotosGrid');
+        if (!grid) return;
+        if (currentItemPhotos.length === 0) {
+          grid.innerHTML = '<span class="text-[10.5px] text-slate-400">No photos added yet. Tap + Upload Photos to pick multiple images.</span>';
+          return;
+        }
+        grid.innerHTML = currentItemPhotos.map((u, idx) => `
+          <div class="relative w-14 h-16 rounded-xl overflow-hidden border border-slate-200 bg-white shrink-0">
+            <img src="${escapeHtml(u)}" alt="" class="w-full h-full object-cover" />
+            ${idx === 0 ? '<span class="absolute bottom-0 inset-x-0 bg-slate-900/80 text-white text-[8px] font-bold text-center">MAIN</span>' : ''}
+            <button type="button" data-rm-photo="${idx}" class="absolute top-0.5 right-0.5 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] font-bold flex items-center justify-center leading-none">×</button>
+          </div>
+        `).join('');
+        grid.querySelectorAll('[data-rm-photo]').forEach((b) => {
+          b.addEventListener('click', () => {
+            currentItemPhotos.splice(Number(b.dataset.rmPhoto), 1);
+            renderItemPhotosGrid();
+          });
+        });
+      }
+
       function bindOnlineStoreEvents() {
         const openBtn = el('openOnlineOrdersBtn');
         if (openBtn) openBtn.addEventListener('click', () => {
@@ -5877,8 +5903,8 @@
         const photoInput = el('itemPhotoFileInput');
         if (photoInput) {
           photoInput.addEventListener('change', async (e) => {
-            const file = e.target.files && e.target.files[0];
-            if (!file) return;
+            const files = Array.from(e.target.files || []);
+            if (files.length === 0) return;
             const cloudName = (state.settings.cloudinaryCloudName || '').trim();
             const preset = (state.settings.cloudinaryUploadPreset || '').trim();
             if (!cloudName || !preset) {
@@ -5887,40 +5913,39 @@
               return;
             }
             const lbl = el('itemPhotoUploadLabel');
-            lbl.textContent = 'Uploading...';
-            try {
-              const fd = new FormData();
-              fd.append('file', file);
-              fd.append('upload_preset', preset);
-              const res = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`, {
-                method: 'POST',
-                body: fd
-              });
-              const data = await res.json();
-              if (!res.ok || !data.secure_url) throw new Error(data.error?.message || 'Upload failed');
-              const optUrl = data.secure_url.replace('/upload/', '/upload/f_auto,q_auto,w_800/');
-              el('itemPhotoUrlField').value = optUrl;
-              el('itemPhotoPreview').src = optUrl;
-              el('itemPhotoPreview').classList.remove('hidden');
-              showToast('Photo uploaded cleanly');
-            } catch (err) {
-              showToast('Photo upload failed — check Cloudinary preset is Unsigned');
-            } finally {
-              lbl.textContent = 'Upload Photo';
-              e.target.value = '';
+            let uploaded = 0;
+            for (let i = 0; i < files.length; i++) {
+              lbl.textContent = `Uploading ${i + 1}/${files.length}...`;
+              try {
+                const fd = new FormData();
+                fd.append('file', files[i]);
+                fd.append('upload_preset', preset);
+                const res = await fetch(`https://api.cloudinary.com/v1_1/${encodeURIComponent(cloudName)}/image/upload`, {
+                  method: 'POST',
+                  body: fd
+                });
+                const data = await res.json();
+                if (!res.ok || !data.secure_url) throw new Error(data.error?.message || 'Upload failed');
+                const optUrl = data.secure_url.replace('/upload/', '/upload/f_auto,q_auto,w_1200/');
+                currentItemPhotos.push(optUrl);
+                uploaded++;
+              } catch (err) {}
             }
+            renderItemPhotosGrid();
+            showToast(uploaded > 0 ? `${uploaded} photo(s) uploaded` : 'Photo upload failed — check Cloudinary preset');
+            lbl.textContent = '+ Upload Photos';
+            e.target.value = '';
           });
         }
-        const photoUrlInp = el('itemPhotoUrlField');
-        if (photoUrlInp) {
-          photoUrlInp.addEventListener('input', () => {
-            const v = photoUrlInp.value.trim();
-            if (v) {
-              el('itemPhotoPreview').src = v;
-              el('itemPhotoPreview').classList.remove('hidden');
-            } else {
-              el('itemPhotoPreview').classList.add('hidden');
-            }
+        const addUrlBtn = el('addItemPhotoUrlBtn');
+        if (addUrlBtn) {
+          addUrlBtn.addEventListener('click', () => {
+            const v = el('itemPhotoUrlField').value.trim();
+            if (!v) return;
+            currentItemPhotos.push(v);
+            el('itemPhotoUrlField').value = '';
+            renderItemPhotosGrid();
+            showToast('Photo URL added');
           });
         }
       }

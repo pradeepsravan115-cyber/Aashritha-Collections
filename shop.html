@@ -126,17 +126,24 @@
   <div id="productModal" class="hidden fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-900/60 p-0 sm:p-4">
     <div class="bg-white w-full sm:max-w-md rounded-t-3xl sm:rounded-3xl overflow-hidden shadow-2xl max-h-[92vh] flex flex-col">
       <div class="relative aspect-[4/3] w-full img-placeholder shrink-0 overflow-hidden">
-        <img id="pmImage" src="" alt="" class="hidden w-full h-full object-cover" />
+        <img id="pmImage" src="" alt="" class="hidden w-full h-full object-contain bg-slate-100 cursor-zoom-in" />
         <div id="pmPlaceholder" class="w-full h-full flex flex-col items-center justify-center text-slate-400 gap-1.5">
           <i data-lucide="shirt" class="w-12 h-12 opacity-60"></i>
           <span class="text-[11px] font-semibold uppercase tracking-wider">Photo coming soon</span>
         </div>
+        <button type="button" id="pmPrevPhotoBtn" class="hidden absolute left-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 text-slate-900 font-bold flex items-center justify-center shadow">‹</button>
+        <button type="button" id="pmNextPhotoBtn" class="hidden absolute right-2 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-white/90 text-slate-900 font-bold flex items-center justify-center shadow">›</button>
         <button type="button" id="closeProductModalBtn"
                 class="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/90 text-slate-900 flex items-center justify-center shadow">
           <i data-lucide="x" class="w-5 h-5"></i>
         </button>
+        <button type="button" id="pmZoomBtn" class="hidden absolute bottom-3 right-3 px-2.5 py-1 rounded-full bg-white/95 text-slate-900 text-[10.5px] font-bold flex items-center gap-1 shadow">
+          <span>Tap to Zoom</span>
+        </button>
         <span id="pmCategoryBadge" class="absolute bottom-3 left-3 px-2.5 py-1 rounded-full bg-slate-900/85 text-white text-[10px] font-bold uppercase tracking-wider"></span>
+        <span id="pmPhotoCounter" class="hidden absolute top-3 left-3 px-2 py-0.5 rounded-full bg-slate-900/75 text-white text-[10px] font-bold">1/1</span>
       </div>
+      <div id="pmThumbsStrip" class="hidden px-4 pt-2.5 pb-1 flex items-center gap-2 overflow-x-auto no-scrollbar bg-white"></div>
 
       <div class="p-5 overflow-y-auto space-y-4">
         <div>
@@ -144,6 +151,11 @@
           <h3 id="pmName" class="text-lg font-extrabold text-slate-900 leading-snug mt-0.5"></h3>
           <p id="pmMeta" class="text-xs text-slate-500 mt-0.5"></p>
           <p id="pmPrice" class="text-2xl font-extrabold text-slate-900 mt-2"></p>
+        </div>
+
+        <div id="pmColorSection" class="hidden space-y-2">
+          <span class="text-xs font-bold text-slate-700">Select Color</span>
+          <div id="pmColorGrid" class="flex flex-wrap gap-2"></div>
         </div>
 
         <div class="space-y-2">
@@ -280,8 +292,27 @@
       let activeCategory = 'All';
       let cart = loadCart();
       let selectedItem = null;
+      let selectedGroupVariants = [];
+      let selectedPhotoIdx = 0;
       let selectedSize = null;
       let selectedQty = 1;
+      let zoomScale = 1;
+
+      function getPhotosOf(item) {
+        if (!item) return [];
+        if (Array.isArray(item.photos) && item.photos.length > 0) return item.photos.filter(Boolean);
+        return item.photoUrl ? [item.photoUrl] : [];
+      }
+
+      function groupCatalogByModel(items) {
+        const map = new Map();
+        items.forEach((it) => {
+          const key = (it.name || '').trim().toLowerCase() || it.id;
+          if (!map.has(key)) map.set(key, []);
+          map.get(key).push(it);
+        });
+        return Array.from(map.values());
+      }
 
       const el = (id) => document.getElementById(id);
       const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({
@@ -481,33 +512,40 @@
           return catOk && qOk;
         });
 
+        const groups = groupCatalogByModel(filtered);
         el('catalogHeading').textContent = activeCategory === 'All' ? 'All Collection' : activeCategory;
-        el('itemCountLabel').textContent = `${filtered.length} item${filtered.length === 1 ? '' : 's'}`;
+        el('itemCountLabel').textContent = `${groups.length} style${groups.length === 1 ? '' : 's'}`;
 
         const grid = el('productGrid');
-        if (filtered.length === 0) {
+        if (groups.length === 0) {
           grid.innerHTML = '';
           el('emptyState').classList.remove('hidden');
           return;
         }
         el('emptyState').classList.add('hidden');
 
-        grid.innerHTML = filtered.map((it) => {
-          const stock = totalStockOf(it);
-          const inStock = stock > 0;
-          const availSizes = Object.entries(it.sizes || {}).filter(([, q]) => Number(q) > 0).map(([sz]) => sz);
+        grid.innerHTML = groups.map((variants) => {
+          const it = variants.find((v) => totalStockOf(v) > 0) || variants[0];
+          const groupStock = variants.reduce((s, v) => s + totalStockOf(v), 0);
+          const inStock = groupStock > 0;
+          const colorsCount = variants.filter((v) => (v.color || '').trim()).length;
+          const photos = getPhotosOf(it);
+          const mainPhoto = photos[0] || '';
+          const availSizes = Array.from(new Set(variants.flatMap((v) => Object.entries(v.sizes || {}).filter(([, q]) => Number(q) > 0).map(([sz]) => sz))));
           const price = Number(it.price) || Math.min(...Object.values(it.sizePrices || {}).filter((v) => Number(v) > 0), 0);
           return `
             <button type="button" data-open-item="${escapeHtml(it.id)}"
               class="text-left bg-white rounded-2xl border border-slate-200/80 overflow-hidden card-shadow hover:border-slate-400 transition flex flex-col">
               <div class="relative aspect-[4/5] w-full img-placeholder overflow-hidden">
-                ${it.photoUrl
-                  ? `<img src="${escapeHtml(it.photoUrl)}" alt="${escapeHtml(it.name)}" loading="lazy" class="w-full h-full object-cover" />`
+                ${mainPhoto
+                  ? `<img src="${escapeHtml(mainPhoto)}" alt="${escapeHtml(it.name)}" loading="lazy" class="w-full h-full object-cover" />`
                   : `<div class="w-full h-full flex flex-col items-center justify-center text-slate-400 gap-1"><svg xmlns="http://www.w3.org/2000/svg" width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" class="opacity-55"><path d="M20.38 3.46 16 2a4 4 0 0 1-8 0L3.62 3.46a2 2 0 0 0-1.34 2.23l.58 3.47a1 1 0 0 0 .99.84H6v10c0 1.1.9 2 2 2h8a2 2 0 0 0 2-2V10h2.15a1 1 0 0 0 .99-.84l.58-3.47a2 2 0 0 0-1.34-2.23z"/></svg><span class="text-[9.5px] font-bold uppercase tracking-wider">Photo Soon</span></div>`
                 }
                 <span class="absolute top-2 left-2 px-2 py-0.5 rounded-full text-[9.5px] font-bold ${inStock ? 'bg-white/95 text-emerald-700' : 'bg-rose-600 text-white'}">
                   ${inStock ? 'In Stock' : 'Sold Out'}
                 </span>
+                ${colorsCount > 1 ? `<span class="absolute top-2 right-2 px-2 py-0.5 rounded-full text-[9.5px] font-bold bg-slate-900/80 text-white">${colorsCount} Colors</span>` : ''}
+                ${photos.length > 1 ? `<span class="absolute bottom-2 right-2 px-1.5 py-0.5 rounded-md text-[9px] font-bold bg-black/65 text-white">${photos.length} photos</span>` : ''}
               </div>
               <div class="p-3 flex-1 flex flex-col justify-between gap-1.5">
                 <div>
@@ -528,28 +566,121 @@
         });
       }
 
+      function renderModalGallery() {
+        const photos = getPhotosOf(selectedItem);
+        if (photos.length === 0) {
+          el('pmImage').classList.add('hidden');
+          el('pmPlaceholder').classList.remove('hidden');
+          el('pmZoomBtn').classList.add('hidden');
+          el('pmPhotoCounter').classList.add('hidden');
+          el('pmPrevPhotoBtn').classList.add('hidden');
+          el('pmNextPhotoBtn').classList.add('hidden');
+          el('pmThumbsStrip').classList.add('hidden');
+          return;
+        }
+        if (selectedPhotoIdx >= photos.length) selectedPhotoIdx = 0;
+        if (selectedPhotoIdx < 0) selectedPhotoIdx = photos.length - 1;
+        el('pmImage').src = photos[selectedPhotoIdx];
+        el('pmImage').classList.remove('hidden');
+        el('pmPlaceholder').classList.add('hidden');
+        el('pmZoomBtn').classList.remove('hidden');
+
+        const multi = photos.length > 1;
+        el('pmPhotoCounter').textContent = `${selectedPhotoIdx + 1}/${photos.length}`;
+        el('pmPhotoCounter').classList.toggle('hidden', !multi);
+        el('pmPrevPhotoBtn').classList.toggle('hidden', !multi);
+        el('pmNextPhotoBtn').classList.toggle('hidden', !multi);
+        el('pmThumbsStrip').classList.toggle('hidden', !multi);
+
+        if (multi) {
+          el('pmThumbsStrip').innerHTML = photos.map((u, idx) => `
+            <button type="button" data-pick-photo="${idx}" class="w-12 h-14 rounded-lg overflow-hidden border-2 shrink-0 ${idx === selectedPhotoIdx ? 'border-slate-900' : 'border-slate-200'}">
+              <img src="${escapeHtml(u)}" alt="" class="w-full h-full object-cover" />
+            </button>
+          `).join('');
+          el('pmThumbsStrip').querySelectorAll('[data-pick-photo]').forEach((b) => {
+            b.addEventListener('click', () => {
+              selectedPhotoIdx = Number(b.dataset.pickPhoto);
+              renderModalGallery();
+            });
+          });
+        }
+      }
+
+      function renderModalColors() {
+        const sec = el('pmColorSection');
+        if (selectedGroupVariants.length <= 1) {
+          sec.classList.add('hidden');
+          return;
+        }
+        sec.classList.remove('hidden');
+        el('pmColorGrid').innerHTML = selectedGroupVariants.map((v) => {
+          const active = v.id === selectedItem.id;
+          const out = totalStockOf(v) <= 0;
+          const label = (v.color || 'Standard').trim();
+          return `<button type="button" data-pick-variant="${escapeHtml(v.id)}"
+            class="px-3 py-1.5 rounded-xl text-xs font-bold border transition ${active ? 'bg-slate-900 text-white border-slate-900' : out ? 'bg-slate-100 text-slate-400 border-slate-200 line-through' : 'bg-white text-slate-800 border-slate-300 hover:border-slate-900'}">${escapeHtml(label)}</button>`;
+        }).join('');
+        el('pmColorGrid').querySelectorAll('[data-pick-variant]').forEach((b) => {
+          b.addEventListener('click', () => {
+            const v = selectedGroupVariants.find((x) => x.id === b.dataset.pickVariant);
+            if (!v) return;
+            selectedItem = v;
+            selectedPhotoIdx = 0;
+            const sizeEntries = Object.entries(v.sizes || {});
+            const firstAvail = sizeEntries.find(([, q]) => Number(q) > 0);
+            selectedSize = firstAvail ? firstAvail[0] : (sizeEntries[0] ? sizeEntries[0][0] : null);
+            selectedQty = 1;
+            el('pmMeta').textContent = v.color ? `Color: ${v.color}` : '';
+            renderModalGallery();
+            renderModalColors();
+            renderModalSizes();
+          });
+        });
+      }
+
+      function openZoomLightbox() {
+        const photos = getPhotosOf(selectedItem);
+        if (photos.length === 0) return;
+        zoomScale = 1;
+        updateZoomView();
+        el('imageZoomModal').classList.remove('hidden');
+      }
+
+      function updateZoomView() {
+        const photos = getPhotosOf(selectedItem);
+        if (photos.length === 0) return;
+        if (selectedPhotoIdx >= photos.length) selectedPhotoIdx = 0;
+        if (selectedPhotoIdx < 0) selectedPhotoIdx = photos.length - 1;
+        el('zoomImage').src = photos[selectedPhotoIdx];
+        el('zoomImage').style.transform = `scale(${zoomScale})`;
+        el('zoomCounter').textContent = `${selectedPhotoIdx + 1} / ${photos.length}`;
+        el('zoomResetBtn').textContent = `${zoomScale}x`;
+        const multi = photos.length > 1;
+        el('zoomPrevBtn').classList.toggle('hidden', !multi);
+        el('zoomNextBtn').classList.toggle('hidden', !multi);
+      }
+
       function openProductModal(id) {
         const it = catalog.find((x) => x.id === id);
         if (!it) return;
+        const key = (it.name || '').trim().toLowerCase();
+        selectedGroupVariants = catalog.filter((x) => ((x.name || '').trim().toLowerCase()) === key);
+        if (selectedGroupVariants.length === 0) selectedGroupVariants = [it];
         selectedItem = it;
+        selectedPhotoIdx = 0;
         const sizeEntries = Object.entries(it.sizes || {});
         const firstAvail = sizeEntries.find(([, q]) => Number(q) > 0);
         selectedSize = firstAvail ? firstAvail[0] : (sizeEntries[0] ? sizeEntries[0][0] : null);
         selectedQty = 1;
 
-        if (it.photoUrl) {
-          el('pmImage').src = it.photoUrl;
-          el('pmImage').classList.remove('hidden');
-          el('pmPlaceholder').classList.add('hidden');
-        } else {
-          el('pmImage').classList.add('hidden');
-          el('pmPlaceholder').classList.remove('hidden');
-        }
         el('pmCategoryBadge').textContent = it.category || 'Men\'s Wear';
         el('pmBrand').textContent = it.brand || 'Aashritha Collections';
         el('pmName').textContent = it.name;
         el('pmMeta').textContent = it.color ? `Color: ${it.color}` : '';
 
+        renderModalGallery();
+        renderModalColors();
         renderModalSizes();
         el('productModal').classList.remove('hidden');
         refreshIcons();
@@ -646,6 +777,16 @@
       let searchDebounce = null;
       el('shopSearch').addEventListener('input', () => { clearTimeout(searchDebounce); searchDebounce = setTimeout(renderGrid, 180); });
       el('closeProductModalBtn').addEventListener('click', () => el('productModal').classList.add('hidden'));
+      el('pmPrevPhotoBtn').addEventListener('click', () => { selectedPhotoIdx--; renderModalGallery(); });
+      el('pmNextPhotoBtn').addEventListener('click', () => { selectedPhotoIdx++; renderModalGallery(); });
+      el('pmImage').addEventListener('click', openZoomLightbox);
+      el('pmZoomBtn').addEventListener('click', openZoomLightbox);
+      el('closeZoomBtn').addEventListener('click', () => el('imageZoomModal').classList.add('hidden'));
+      el('zoomInBtn').addEventListener('click', () => { zoomScale = Math.min(4, +(zoomScale + 0.5).toFixed(1)); updateZoomView(); });
+      el('zoomOutBtn').addEventListener('click', () => { zoomScale = Math.max(1, +(zoomScale - 0.5).toFixed(1)); updateZoomView(); });
+      el('zoomResetBtn').addEventListener('click', () => { zoomScale = 1; updateZoomView(); });
+      el('zoomPrevBtn').addEventListener('click', () => { selectedPhotoIdx--; zoomScale = 1; updateZoomView(); renderModalGallery(); });
+      el('zoomNextBtn').addEventListener('click', () => { selectedPhotoIdx++; zoomScale = 1; updateZoomView(); renderModalGallery(); });
       el('productModal').addEventListener('click', (e) => {
         if (e.target === el('productModal')) el('productModal').classList.add('hidden');
       });
@@ -770,5 +911,26 @@
       refreshIcons();
     })();
   </script>
+
+  <!-- Full-Screen Image Zoom Lightbox -->
+  <div id="imageZoomModal" class="hidden fixed inset-0 z-[80] bg-black/95 flex flex-col">
+    <div class="flex items-center justify-between px-4 py-3 text-white shrink-0">
+      <span id="zoomCounter" class="text-xs font-bold">1 / 1</span>
+      <div class="flex items-center gap-2">
+        <button type="button" id="zoomOutBtn" class="w-8 h-8 rounded-full bg-white/15 text-white font-bold text-base">−</button>
+        <button type="button" id="zoomResetBtn" class="px-2.5 h-8 rounded-full bg-white/15 text-white text-[11px] font-bold">1x</button>
+        <button type="button" id="zoomInBtn" class="w-8 h-8 rounded-full bg-white/15 text-white font-bold text-base">+</button>
+        <button type="button" id="closeZoomBtn" class="w-9 h-9 rounded-full bg-white/20 text-white font-bold text-lg ml-1">×</button>
+      </div>
+    </div>
+    <div id="zoomViewport" class="flex-1 overflow-auto flex items-center justify-center p-2 touch-pinch-zoom">
+      <img id="zoomImage" src="" alt="" class="max-w-full max-h-full object-contain transition-transform duration-150 origin-center" />
+    </div>
+    <div class="flex items-center justify-center gap-6 py-3 shrink-0">
+      <button type="button" id="zoomPrevBtn" class="px-4 py-1.5 rounded-full bg-white/15 text-white text-xs font-bold">‹ Prev</button>
+      <button type="button" id="zoomNextBtn" class="px-4 py-1.5 rounded-full bg-white/15 text-white text-xs font-bold">Next ›</button>
+    </div>
+  </div>
+
 </body>
 </html>
