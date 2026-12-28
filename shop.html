@@ -58,7 +58,7 @@
       </div>
 
       <div class="flex items-center gap-2 shrink-0">
-        <a id="headerWaLink" href="https://wa.me/917989295307" target="_blank" rel="noopener"
+        <a id="headerWaLink" href="https://wa.me/919880736879" target="_blank" rel="noopener"
            class="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 flex items-center justify-center hover:bg-emerald-100 transition"
            title="Chat on WhatsApp">
           <i data-lucide="message-circle" class="w-5 h-5"></i>
@@ -117,7 +117,7 @@
     <div class="max-w-5xl mx-auto px-4 py-6 text-center space-y-1.5">
       <p class="font-brand text-base font-bold text-slate-900">Aashritha Collections</p>
       <p class="text-xs text-slate-500">Sai Geethika Building, Beside Sai Gokula Super Bazar, Gokulam, Puttaparthi - 515134</p>
-      <p class="text-xs font-semibold text-slate-700">WhatsApp / Call: <a href="https://wa.me/917989295307" target="_blank" rel="noopener" class="text-emerald-700 hover:underline">+91 79892 95307</a></p>
+      <p class="text-xs font-semibold text-slate-700">WhatsApp / Call: <a href="https://wa.me/919880736879" target="_blank" rel="noopener" class="text-emerald-700 hover:underline">+91 98807 36879</a></p>
       <p class="text-[11px] text-slate-400 pt-1">All-India delivery • Shipping charges confirmed on WhatsApp before dispatch</p>
     </div>
   </footer>
@@ -256,7 +256,7 @@
   <script>
     (function () {
       const FIREBASE_DB_URL = 'https://ashritha-collections-default-rtdb.asia-southeast1.firebasedatabase.app';
-      const STORE_WHATSAPP = '917989295307';
+      const STORE_WHATSAPP = '919880736879';
       const CART_KEY = 'aashritha_shop_cart_v1';
 
       // Safe preview sample items shown ONLY if /public_catalog is empty (never exposes /pos_live private data)
@@ -458,7 +458,7 @@
         try {
           const ctrl = new AbortController();
           const tid = setTimeout(() => ctrl.abort(), 8000);
-          const res = await fetch(`${FIREBASE_DB_URL}/public_catalog.json`, { signal: ctrl.signal });
+          const res = await fetch(`${FIREBASE_DB_URL}/public_catalog.json?t=${Date.now()}`, { signal: ctrl.signal, cache: 'no-store' });
           clearTimeout(tid);
           if (res.ok) {
             const data = await res.json();
@@ -480,8 +480,12 @@
         startLiveCatalogStream();
         clearInterval(catalogPollTimer);
         catalogPollTimer = setInterval(() => {
-          if (!document.hidden && !isPreviewMode) fetchCatalogOnce(false);
-        }, 20000);
+          if (!document.hidden) fetchCatalogOnce(false);
+        }, 12000);
+        document.addEventListener('visibilitychange', () => {
+          if (!document.hidden) fetchCatalogOnce(false);
+        });
+        window.addEventListener('focus', () => fetchCatalogOnce(false));
       }
 
       function renderCategories() {

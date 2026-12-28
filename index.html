@@ -1587,11 +1587,18 @@
           const payload = {};
           payload[size] = { '.sv': { increment: delta } };
           await fbRequest(`/pos_live/inventory/${encodeURIComponent(itemId)}/sizes`, 'PATCH', payload);
-          // Atomically mirror exact same stock delta to /public_catalog so customers see Sold Out instantly
-          try {
+          // Mirror exact live stock directly to /public_catalog so customers always see real qty / Sold Out
+          const localItem = (state.inventory || []).find((i) => i.id === itemId);
+          if (localItem && localItem.sizes && localItem.sizes[size] !== undefined) {
+            const exactQty = Math.max(0, Math.floor(Number(localItem.sizes[size]) || 0));
+            const patchObj = {};
+            patchObj[size] = exactQty;
+            await fbRequest(`/public_catalog/${encodeURIComponent(itemId)}/sizes`, 'PATCH', patchObj);
+            await fbRequest(`/public_catalog/${encodeURIComponent(itemId)}/updatedAt`, 'PUT', new Date().toISOString());
+          } else {
             await fbRequest(`/public_catalog/${encodeURIComponent(itemId)}/sizes`, 'PATCH', payload);
             await fbRequest(`/public_catalog/${encodeURIComponent(itemId)}/updatedAt`, 'PUT', new Date().toISOString());
-          } catch (pubErr) {}
+          }
           setCloudStatus('live', 'Live');
         } catch (err) {
           handleCloudWriteError(err);
@@ -1603,7 +1610,7 @@
         try {
           await fbRequest(`/pos_live/inventory/${encodeURIComponent(item.id)}`, 'PUT', item);
           setCloudStatus('live', 'Live');
-          schedulePublicCatalogSync();
+          await syncPublicCatalog(false);
         } catch (err) {
           handleCloudWriteError(err);
         }
@@ -1614,7 +1621,7 @@
         try {
           await fbRequest(`/pos_live/inventory/${encodeURIComponent(itemId)}`, 'DELETE');
           setCloudStatus('live', 'Live');
-          schedulePublicCatalogSync();
+          await syncPublicCatalog(false);
         } catch (err) {
           handleCloudWriteError(err);
         }
