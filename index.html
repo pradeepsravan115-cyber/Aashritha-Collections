@@ -5727,9 +5727,24 @@
         }
         listEl.innerHTML = filtered.map((o) => {
           const c = o.customer || {};
-          const itemsHtml = (o.items || []).map((it) =>
-            `<div class="flex justify-between text-xs text-slate-700"><span>${escapeHtml(it.name)} <strong>(${escapeHtml(it.size)})</strong> × ${Number(it.qty) || 1}</span><span class="font-bold">${fmtINR((Number(it.price) || 0) * (Number(it.qty) || 1))}</span></div>`
-          ).join('');
+          const itemsHtml = (o.items || []).map((it) => {
+            const invRef = (state.inventory || []).find((x) => x.id === it.itemId);
+            const thumb = it.photoUrl || (invRef && Array.isArray(invRef.photos) && invRef.photos[0]) || (invRef && invRef.photoUrl) || '';
+            const colorTxt = it.color || (invRef && invRef.color) || '';
+            return `<div class="flex items-center justify-between gap-2.5 text-xs text-slate-700 py-1">
+              <div class="flex items-center gap-2.5 min-w-0">
+                ${thumb
+                  ? `<a href="${escapeHtml(thumb)}" target="_blank" rel="noopener" class="w-11 h-12 rounded-lg overflow-hidden border border-slate-200 bg-slate-100 shrink-0 block" title="Tap to view full photo"><img src="${escapeHtml(thumb)}" alt="" class="w-full h-full object-cover" /></a>`
+                  : `<div class="w-11 h-12 rounded-lg border border-slate-200 bg-slate-100 shrink-0 flex items-center justify-center text-[9px] text-slate-400 font-bold">NO PIC</div>`
+                }
+                <div class="min-w-0">
+                  <p class="font-bold text-slate-900 truncate">${escapeHtml(it.name)}</p>
+                  <p class="text-[11px] text-slate-500">${colorTxt ? `<span class="font-semibold text-indigo-700">${escapeHtml(colorTxt)}</span> • ` : ''}Size: <strong>${escapeHtml(it.size)}</strong> × ${Number(it.qty) || 1}</p>
+                </div>
+              </div>
+              <span class="font-extrabold text-slate-900 shrink-0">${fmtINR((Number(it.price) || 0) * (Number(it.qty) || 1))}</span>
+            </div>`;
+          }).join('');
           const statusCls = o.status === 'confirmed'
             ? 'bg-emerald-100 text-emerald-800'
             : o.status === 'cancelled'
